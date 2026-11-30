@@ -3,20 +3,20 @@
   "format": "aam-hot-patch-index",
   "channel": "apk_pro",
   "baseVersion": "aam-r10-base",
-  "latestVersion": "r10.7",
-  "latestVersionCode": 7,
-  "mode": "diff",
-  "fileName": "aam_patch_r10.7.zip",
-  "sizeBytes": 1046723,
-  "zipSha256": "ead2a9a540cb58f12c79169f203811e45d923fd5e545cb24a2be6f8dacc55f62",
-  "contentSha256": "e26f260702d7f13b8e4a91bf597fbf754467405076ec6c97cf4fd5cd19cdbb40",
-  "fileCount": 62,
-  "changelog": "彩虹卡面皇家鎏金升级; 建议反馈接入腾讯问卷直达; 修复freestyle动画/心愿切换/同源置换; 全量佣兵与组合技条件逻辑修正",
-  "downloadUrl": "https://raw.githubusercontent.com/kk14344/Advt/apk-patches/aam_patch_r10.7.zip",
+  "latestVersion": "r11.3",
+  "latestVersionCode": 11,
+  "mode": "full",
+  "fileName": "aam_patch_r11.3.zip",
+  "sizeBytes": 1217414,
+  "zipSha256": "c94f56e0e2b4277c04d986c71a5a752a1b10e06570efc2273e4515e215d245d5",
+  "contentSha256": "d0ce732edcd12225e7d9cbcb2896a0a09dbf669979f5d33104b71ba5cc8b030b",
+  "fileCount": 84,
+  "changelog": "道具背包全类型叠放；一键开全部三档矿石包；80 人阵容拖拽；佣兵满配四维与升星动画；换血提示与竞技场未决结算修正。 兼容旧版触摸 Lua 绑定。 修复 80 人战斗动画站位。 战斗中单侧超过 50 人后逐步缩小角色与影子，80 人缩至 85%。",
+  "downloadUrl": "https://raw.githubusercontent.com/kk14344/Advt/apk-patches/aam_patch_r11.3.zip",
   "mirrors": [
     "https://ghfast.top/",
     "https://gh-proxy.com/",
     "https://mirror.ghproxy.com/"
   ],
-  "publishedAt": "2026-11-27T18:09:56Z"
+  "publishedAt": "2026-11-30T07:06:31Z"
 }

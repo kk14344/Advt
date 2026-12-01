@@ -651,16 +651,27 @@ namespace AandmAuto
 				RefreshOptionChecks();
 				await ApplyOptionsAsync();
 
-				if (dialog.StopQueueRequested)
+				if (dialog.DisableAllSchedulesRequested)
 				{
 					CancelScheduledQueue();
 					CancelHarvest();
 					await StopCurrentTasksAsync();
-					AddLog("任务队列已停止。", YellowColor);
+					ApplyScheduleChanges(dialog.Schedule, null, true);
+					AddLog("已关闭全部定时计划、自动续跑与签到，并清理 Windows 系统定时任务。", YellowColor);
 				}
-				else if (dialog.ScheduleTouched || dialog.RunPlanId != null)
+				else
 				{
-					ApplyScheduleChanges(dialog.Schedule, dialog.RunPlanId);
+					if (dialog.StopQueueRequested)
+					{
+						CancelScheduledQueue();
+						CancelHarvest();
+						await StopCurrentTasksAsync();
+						AddLog("任务队列已停止。", YellowColor);
+					}
+					if (dialog.ScheduleTouched || dialog.RunPlanId != null)
+					{
+						ApplyScheduleChanges(dialog.Schedule, dialog.RunPlanId);
+					}
 				}
 
 				UpdateSettingsSummary();
@@ -890,7 +901,7 @@ namespace AandmAuto
 			UpdateRecentLogView();
 		}
 
-		private async void ApplyScheduleChanges(ScheduleBook updated, string runPlanId)
+		private async void ApplyScheduleChanges(ScheduleBook updated, string runPlanId, bool forceSyncAllWindowsTasks = false)
 		{
 			try
 			{
@@ -925,8 +936,12 @@ namespace AandmAuto
 				updated.Checkpoint = scheduleBook.Checkpoint;
 				scheduleBook = updated;
 				SaveSchedule();
-				if (removed || switches) SyncHarvestWindowsTask();
-				if (checkinChanged) SyncCheckinWindowsTask();
+				if (forceSyncAllWindowsTasks || removed || switches) SyncHarvestWindowsTask();
+				if (forceSyncAllWindowsTasks || checkinChanged) SyncCheckinWindowsTask();
+				if (forceSyncAllWindowsTasks)
+				{
+					await Task.Run(delegate { ScheduleBook.CleanupOrphanWindowsTasks(); });
+				}
 				if (switches)
 				{
 					nextScheduleProbeUtc = DateTime.MinValue;
@@ -1042,6 +1057,9 @@ namespace AandmAuto
             }
             if(Environment.GetEnvironmentVariable("AANDM_SMOKE")=="1"&&Environment.GetEnvironmentVariable("AANDM_SCHEDULE_SMOKE")=="1"){
                 await RunScheduleSmokeAsync();return;
+            }
+            if(Environment.GetEnvironmentVariable("AANDM_SMOKE")=="1"&&Environment.GetEnvironmentVariable("AANDM_SCHEDULE_AUTOCLOSE_SMOKE")=="1"){
+                await RunScheduledPlanAutoCloseSmokeAsync();return;
             }
             if(Environment.GetEnvironmentVariable("AANDM_SMOKE")=="1"&&Environment.GetEnvironmentVariable("AANDM_FOLLOWUP_SMOKE")=="1"){
                 await RunFollowupSmokeAsync();return;
@@ -2073,7 +2091,8 @@ namespace AandmAuto
 		private void StopDaily()
 		{
             if(checkinDaily){checkinFinished=true;checkinDaily=false;nextScheduleProbeUtc=DateTime.MinValue;}
-            if(refineDaily){refineFinished=true;refineDaily=false;nextScheduleProbeUtc=DateTime.MinValue;}
+            if(refineDaily){refineFinished=true;harvestTaskFinished=true;refineDaily=false;nextScheduleProbeUtc=DateTime.MinValue;}
+            if(escortFollowupRunning){harvestTaskFinished=true;nextScheduleProbeUtc=DateTime.MinValue;}
             escortFollowupRunning=false;
             dailyRetryRunning=false;
             if(runePrompt!=null)runePrompt.Close();
@@ -2176,6 +2195,7 @@ namespace AandmAuto
 
 		private void StopMine()
 		{
+			if(mineFollowupRunning){harvestTaskFinished=true;mineFollowupRunning=false;nextScheduleProbeUtc=DateTime.MinValue;}
 			EndTask(AssistantTaskKind.Mine);
 		}
 

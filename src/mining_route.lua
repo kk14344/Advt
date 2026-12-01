@@ -22,10 +22,13 @@ local function route_less(a,b)
     if a.y~=b.y then return a.y<b.y end
     return a.x<b.x
 end
-local function mining_tnt_stock()
+local function mining_tnt_stock(self)
     local id=constants.RESOURCE_TYPE and constants.RESOURCE_TYPE.tnt
-    return id and (tonumber(resource_logic:GetResourceNum(id)) or 0) or 0
+    local raw=id and (tonumber(resource_logic:GetResourceNum(id)) or 0) or 0
+    return math.max(0,raw-math.max(0,tonumber(self.cfg.reserveTnt) or 0))
 end
+
+function A:spendable_mining_tnt() return mining_tnt_stock(self) end
 
 local function route_picks(path)
     local count=0
@@ -135,6 +138,118 @@ local function route_through_unloaded(self,target)
     return find_path(grid,current_pickaxe(),x,y,max,self.cfg.maxDigTime,self.cfg.allowLongOre,false,true)
 end
 
+local function paid_target_less(target,best,stock)
+    if target.rank~=best.rank then return target.rank<best.rank end
+    if target.deferred~=best.deferred then return not target.deferred end
+    if target.route_cost~=best.route_cost then return target.route_cost<best.route_cost end
+    local t,b=target.route_tnt,best.route_tnt
+    if target.golem and best.golem and target.route_cost<math.huge and not target.deferred
+        and target.path[1] and best.path[1] and not target.path[1].unknown and not best.path[1].unknown
+        and t<=stock and b<=stock then
+        -- 95% shared access; at most 5% TNT. Each component is bounded.
+        local dt=stock>0 and (b-t)/stock or 0
+        local delta=0.95*(target.route_share-best.route_share)/20+0.05*dt
+        if delta~=0 then return delta>0 end
+    end
+    if t~=b then return t<b end
+    if target.route_share~=best.route_share then return target.route_share>best.route_share end
+    return target.manhattan<best.manhattan
+end
+
+local function prefer_early_discount(self, best, targets, stock)
+    local g,n=BT.golem or 27,BT.nightmare or 28
+    local live=tonumber(mining.golem_num) or 0
+    if live<1 or best.block_type~=n or best.deferred or best.needs_snapshot or next(self.failed) then return best end
+    local function qualifies(t,max_steps)
+        local p=t.path
+        if t.deferred or t.needs_snapshot or t.route_tnt~=0 or not p or #p<1 or #p>max_steps then return false end
+        if not mining:CheckConnected(p[1].x,p[1].y) then return false end
+        for _,a in ipairs(p) do
+            if a.unknown or a.blast or a.free_chest then return false end
+        end
+        return true
+    end
+    if not qualifies(best,3) then return best end
+    local grid=mining.block_list
+    local function distance(x,y,a) return math.abs(x-a.x)+math.abs(y-a.y) end
+    -- If the existing route already opens an ordinary golem, it is not an
+    -- independent nightmare detour and the exchange does not apply.
+    for _,a in ipairs(best.path) do
+        for _,d in ipairs(DIRS) do
+            if block_at(grid,a.x+d.x,a.y+d.y)==g then return best end
+        end
+    end
+    local choice
+    local left=tonumber(mining.dig_count) or math.huge
+    for _,t in ipairs(targets) do
+        if t~=best and t.block_type==g and qualifies(t,2)
+            and (1+live)*#t.path+live*#best.path<=left then
+            local safe=true
+            for _,a in ipairs(t.path) do
+                for _,b in ipairs(best.path) do if distance(a.x,a.y,b)<=1 then safe=false end end
+                if distance(a.x,a.y,best)<=1 then safe=false end
+            end
+            for _,b in ipairs(best.path) do if distance(t.x,t.y,b)<=1 then safe=false end end
+            -- The alternate starts with a known legal step. Do not commit the
+            -- forecast: the existing executor will re-evaluate after every ACK.
+            if safe and (not choice or t.route_cost<choice.route_cost or
+                (t.route_cost==choice.route_cost and paid_target_less(t,choice,stock))) then choice=t end
+        end
+    end
+    return choice or best
+end
+
+local function one_cut_share(self,grid,step)
+    local g,n=BT.golem or 27,BT.nightmare or 28
+    local value,count=0,0
+    local failed=next(self.failed)~=nil
+    for _,d in ipairs(DIRS) do
+        local x,y=step.x+d.x,step.y+d.y
+        local k=block_at(grid,x,y)
+        if (k==g or k==n or is_free_chest(k)) and not adjacent_empty(grid,x,y)
+          and not (failed and self:is_failed(x,y)) then
+            if k==g then value=value+5;count=count+1
+            elseif k==n then value=value+2;count=count+1
+            else value=value+1 end
+        end
+    end
+    return value,count
+end
+
+local function one_cut_alternative(self,target,path)
+    if not path or #path~=1 or not target.golem or target.deferred then return path end
+    local first=path[1]
+    if first.blast or first.unknown or first.free_chest then return path end
+    if target.block_type~=(BT.golem or 27) and target.block_type~=(BT.nightmare or 28) then return path end
+    local grid=mining.block_list
+    local current,n=one_cut_share(self,grid,first)
+    local rival=first
+    local pc=current_pickaxe()
+    for _,dir in ipairs(DIRS) do
+        local u,v=target.x+dir.x,target.y+dir.y
+        if u~=first.x or v~=first.y then
+            local k=block_at(grid,u,v)
+            if k and can_dig(k,pc,self.cfg.maxDigTime,self.cfg.allowLongOre)
+                and adjacent_empty(grid,u,v) and mining:CheckConnected(u,v) then
+                local option={x=u,y=v}
+                local score,count=one_cut_share(self,grid,option)
+                if count>=n and score>current then rival,current,n=option,score,count end
+            end
+        end
+    end
+    if rival~=first then return {rival} end
+    return path
+end
+
+local function kill_route_phase(self)
+    if self.cfg.workshopShallowMining then
+        local _,required=self:configured_workshop_project()
+        if required then return self:workshop_mining_depth()>=required end
+        return true
+    end
+    return self:exploration_depth_ready()
+end
+
 function A:plan_mining_target(targets)
     local best
     local rank=math.huge;local available=false
@@ -162,7 +277,8 @@ function A:plan_mining_target(targets)
         end
     end
     if best then return best end
-    local stock=self.cfg.autoMiningTnt and mining_tnt_stock() or 0
+    local stock=self.cfg.autoMiningTnt and mining_tnt_stock(self) or 0
+    local ready=kill_route_phase(self)
     for _,target in ipairs(targets)do
       if target.rank==rank and (not available or not target.deferred) then
         local path,tnt=nil,0
@@ -192,15 +308,34 @@ function A:plan_mining_target(targets)
                 end
             end
         end
+        if ready and (not tnt or tnt==0) then path=one_cut_alternative(self,target,path) end
         target.path=path;target.route_tnt=tnt or 0
         target.route_cost=path and route_picks(path) or math.huge
-        if not best or target.rank<best.rank or (target.rank==best.rank and
-            ((best.deferred and not target.deferred) or (target.deferred==best.deferred and
-            (target.route_cost<best.route_cost or (target.route_cost==best.route_cost
-                and ((target.route_tnt or 0)<(best.route_tnt or 0)
-                    or (target.route_tnt==best.route_tnt and target.manhattan<best.manhattan))))))) then best=target end
+        local step=path and path[1]
+        local share=0
+        if step and not step.unknown and target.golem then
+            for _,d in ipairs(DIRS) do
+                local x,y=step.x+d.x,step.y+d.y
+                local k=block_at(mining.block_list,x,y)
+                if not adjacent_empty(mining.block_list,x,y) then
+                    if k==(BT.golem or 27) then share=share+5
+                    elseif self.cfg.autoGolem and is_target(k) and not is_chest(k) and not is_boss(k) then share=share+2
+                    elseif is_free_chest(k) and not self:is_failed(x,y) then share=share+1 end
+                end
+            end
+        end
+        target.route_share=share
+        if not best then best=target
+        elseif ready then
+            if paid_target_less(target,best,stock) then best=target end
+        elseif (best.deferred and not target.deferred) or (target.deferred==best.deferred and
+            (target.route_cost<best.route_cost or (target.route_cost==best.route_cost and
+                (target.route_tnt<best.route_tnt or (target.route_tnt==best.route_tnt and target.manhattan<best.manhattan))))) then
+            best=target
+        end
       end
     end
+    if ready and best and best.golem then best=prefer_early_discount(self,best,targets,stock) end
     return best
 end
 function A:plan_treasure_approach(target)
@@ -252,7 +387,9 @@ function A:plan_mining_target_budgeted(targets)
         tostring(mining.stream_generation),tostring(mining.stream_mutation),tostring(mining.stream_event_revision),
         tostring(self.cfg.maxTargetPath),tostring(self.cfg.maxDigTime),tostring(self.cfg.allowLongOre),
         tostring(mining.pickaxe_id),tostring(self.cfg.autoMiningTnt),tostring(self.cfg.miningTntMinSaving),
-        tostring(mining.golem_num),tostring(self.cfg.autoMiningTnt and mining_tnt_stock() or 0)}
+        tostring(mining.golem_num),tostring(self.cfg.workshopShallowMining),tostring(self.cfg.horizontalMining),
+        tostring(self.cfg.horizontalStartDepth),tostring(self.cfg.workshopDepth),tostring(self.cfg.workshopMinutes),
+        tostring(mining.dig_depth),tostring(mining.dig_count),tostring(self.cfg.autoMiningTnt and mining_tnt_stock(self) or 0)}
     local target_keys={}
     for _,t in ipairs(targets)do target_keys[#target_keys+1]=table.concat({t.x,t.y,t.block_type or 0,t.golem and 1 or 0,t.treasure and 1 or 0,t.needs_snapshot and 1 or 0,(t.defer_until or 0)>self.now and 1 or 0},":")end
     table.sort(target_keys);parts[#parts+1]=table.concat(target_keys,";")
@@ -365,7 +502,7 @@ function A:exploration_shortcut(anchor, target_depth, row, normal, shallow_min, 
             local kind=block_at(grid,x,y)
             local cost=route_tnt_cost(kind,self.cfg)
             if cost then
-                stock=stock or mining_tnt_stock()
+                stock=stock or mining_tnt_stock(self)
                 if stock<=0 then return end
                 local gx,gy=x+dir.x,y+dir.y
                 local goal_kind=block_at(grid,gx,gy)
@@ -640,7 +777,7 @@ function A:blast_target_path(tile,target)
     if self.cfg.autoMiningTnt==false then return false end
     local kind=mining:GetBlockType(tile.x,tile.y)
     local cost=route_tnt_cost(kind,self.cfg)
-    local available=mining_tnt_stock()
+    local available=mining_tnt_stock(self)
     if not cost or available<cost then
         self.status="目标通路需要雷管";self.detail="保留矿镐，等待雷管足够后打通";return true
     end
@@ -680,7 +817,7 @@ function A:mine_blast_step()
             state.phase="collect"
         end
         if state.phase=="ready_tnt" then
-            if (tonumber(resource_logic:GetResourceNum(constants.RESOURCE_TYPE.tnt)) or 0)<state.cost then
+            if mining_tnt_stock(self)<state.cost then
                 self.status="挡路宝石需要雷管，等待补充";return true
             end
             state.phase="tnt"

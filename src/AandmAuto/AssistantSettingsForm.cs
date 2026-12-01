@@ -131,14 +131,17 @@ namespace AandmAuto
 		private int selectedPlan = -1;
 		private bool loadingPlan;
 		private bool initializing = true;
+		private bool autoFollowupTouched;
 		private readonly string[] scheduleKinds = { "daily", "weekly", "dates", "interval" };
 
 		public Dictionary<string, bool> Values { get { return values; } }
 		public Dictionary<string, int> Numbers { get { return numbers; } }
 		public ScheduleBook Schedule { get { return schedule; } }
 		public bool ScheduleTouched { get; private set; }
-		public string RunPlanId { get; private set; }
+		public string RunPlanId { get { return runPlanId; } private set { runPlanId = value; } }
+		private string runPlanId;
 		public bool StopQueueRequested { get; private set; }
+		public bool DisableAllSchedulesRequested { get; private set; }
 		public bool OpenDevTools { get; private set; }
 		public string CustomBackgroundPath { get { return customBgPath; } }
 		public string CustomBackgroundLabel { get { return customBgLabel; } }
@@ -1341,7 +1344,7 @@ namespace AandmAuto
 				BackColor = ContentBg,
 				Checked = schedule.MineFollowup || schedule.EscortFollowup || schedule.RefineFollowup || schedule.AutoCheckin
 			};
-			autoFollowupCheckin.CheckedChanged += delegate { if (!initializing) ScheduleTouched = true; };
+			autoFollowupCheckin.CheckedChanged += delegate { if (!initializing) { autoFollowupTouched = true; ScheduleTouched = true; } };
 			page.Controls.Add(autoFollowupCheckin);
 
 			page.Controls.Add(new SmoothLabel
@@ -1356,7 +1359,22 @@ namespace AandmAuto
 
 			page.Controls.Add(SchedBtn("停止队列", 198, 550, 108, 36, delegate
 			{
+				if (ScheduleTouched && !CommitSchedulePlan()) return;
+				SyncScheduleSwitches();
 				StopQueueRequested = true;
+				DialogResult = DialogResult.OK;
+				Close();
+			}));
+			page.Controls.Add(SchedBtn("关闭全部定时", 318, 550, 144, 36, delegate
+			{
+				ScheduleTouched = true;
+				autoFollowupTouched = true;
+				schedLaunch.Checked = false;
+				autoFollowupCheckin.Checked = false;
+				if (selectedPlan >= 0 && selectedPlan < schedule.Plans.Count) schedEnabled.Checked = false;
+				foreach (var p in schedule.Plans) p.Enabled = false;
+				SyncScheduleSwitches();
+				DisableAllSchedulesRequested = true;
 				DialogResult = DialogResult.OK;
 				Close();
 			}));
@@ -1568,11 +1586,14 @@ namespace AandmAuto
 		private void SyncScheduleSwitches()
 		{
 			schedule.LaunchWhenClosed = schedLaunch.Checked;
-			bool autoAll = autoFollowupCheckin.Checked;
-			schedule.MineFollowup = autoAll;
-			schedule.EscortFollowup = autoAll;
-			schedule.RefineFollowup = autoAll;
-			schedule.AutoCheckin = autoAll;
+			if (autoFollowupTouched)
+			{
+				bool autoAll = autoFollowupCheckin.Checked;
+				schedule.MineFollowup = autoAll;
+				schedule.EscortFollowup = autoAll;
+				schedule.RefineFollowup = autoAll;
+				schedule.AutoCheckin = autoAll;
+			}
 		}
 
 		// ---------------- 8. 游戏偏好 ----------------

@@ -2,7 +2,7 @@
 -- 冒险与挖矿 · 矿区自动助手 (Lua core)
 -- 只调用游戏客户端已有的正常操作接口，不修改服务器数据。
 -- ============================================================
-if __MWA and __MWA.VERSION == "1.1.1" then
+if __MWA and __MWA.VERSION == "1.1.2" then
     return __MWA
 end
 
@@ -38,7 +38,7 @@ local function now_text()
 end
 
 local A = {
-	VERSION = "1.1.1",
+	VERSION = "1.1.2",
     cfg = {
         enabled = false,
         autoMine = true,
@@ -1333,7 +1333,11 @@ function A:dig(x, y, hint)
         return false
     end
     local before_type = mining:GetBlockType(x, y)
-    if before_type==PURPLE and self.cfg.autoMiningTnt==false then return false end
+    if before_type==PURPLE then
+        local info=block_cfg(PURPLE)
+        local cost=info and (tonumber(info.tnt_count) or 0) or 0
+        if self.cfg.autoMiningTnt==false or cost<=0 or self:spendable_mining_tnt()<cost then return false end
+    end
     self:set_mining_route(self.mining_route_target,{x=x,y=y,blast=self._mine_blast~=nil or nil},hint)
     local pending={x=x,y=y,at=self.now,game_at=time_logic:Now(),block_type=before_type}
     self.pending_dig=pending
@@ -1775,6 +1779,31 @@ function A:check_account()
     end
 end
 
+-- No paid detour can make an adjacent cell traversable if the entire
+-- cardinal cutset is loaded and impassable under the current settings.
+-- It may become passable after a terrain edit or if long-ore/TNT settings change.
+function A:sealed_nightmare_for_now(t)
+    if self.cfg.autoMiningTnt~=false or self.cfg.autoBoss or self.cfg.autoChest
+        or not t.golem or t.block_type~=(BT.nightmare or 28) or t.needs_snapshot
+        or t.defer_until or self:is_failed(t.x,t.y) then return false end
+    local grid=mining.block_list
+    local pick=current_pickaxe()
+    if not pick then return false end
+    for _,d in ipairs(DIRS) do
+        local k=block_at(grid,t.x+d.x,t.y+d.y)
+        if k~=PURPLE then
+            if k==nil or is_empty(k) or is_target(k) or is_free_chest(k) then return false end
+            local def=block_cfg(k)
+            if not def or can_dig(k,pick,self.cfg.maxDigTime,self.cfg.allowLongOre) then return false end
+            -- Do not certify an arbitrary unconfigured/dynamic type as solid.
+            local level=tonumber(def.destroy_level)
+            local known_ore=(tonumber(def.tnt_count) or 0)>0 and can_dig(k,pick,self.cfg.maxDigTime,true)
+            if level~=0 and not known_ore then return false end
+        end
+    end
+    return true
+end
+
 function A:step()
     local context, context_error = self:read_context()
     if not context then
@@ -1848,7 +1877,7 @@ function A:step()
         if self.cfg.autoMiningTnt and self.cfg.useTntOnLong and total and total > 60
             and (mining:GetDigTime() > 30) then
             local cfg = block_cfg(mining.cur_block_type)
-            if cfg and (cfg.tnt_count or 0) > 0 and self:can_act(3) then
+            if cfg and (cfg.tnt_count or 0) > 0 and self:spendable_mining_tnt()>=(cfg.tnt_count or 0) and self:can_act(3) then
                 mining:UseTNT()
                 self:mark_action()
                 self.status = "使用雷管跳过长矿"
@@ -1882,6 +1911,23 @@ function A:step()
     if self.exploration_observation then self:observe_mining_vision() end
 
     local targets,free_box,index = self:scan_targets()
+    if #targets>0 and self.cfg.autoMine and self.cfg.autoGolem and self.cfg.autoMiningTnt==false
+        and not self.cfg.autoBoss and not self.cfg.autoChest and (tonumber(mining.golem_num) or 0)==0
+        and not (self.daily_state and self.daily_state.running) then
+        local eligible
+        if self.cfg.workshopShallowMining then
+            local _,d=self:configured_workshop_project()
+            eligible=not d or self:workshop_mining_depth()>=d
+        else eligible=self:exploration_depth_ready() end
+        if eligible then
+            local write=1
+            for i=1,#targets do
+                local t=targets[i]
+                if not self:sealed_nightmare_for_now(t) then targets[write]=t; write=write+1 end
+            end
+            for i=write,#targets do targets[i]=nil end
+        end
+    end
     self:note_golems(targets)
     local best,planning = self:plan_mining_target_budgeted(targets)
     if planning then self.status="规划目标通路";self.detail="核对目标附近的可通行地块";return end
@@ -1921,8 +1967,7 @@ function A:step()
             return
         elseif best.path and #best.path > 0 then
             local step = best.path[1]
-            local tnt_id=constants.RESOURCE_TYPE and constants.RESOURCE_TYPE.tnt
-            if not step.free_chest and best.route_tnt>0 and (not tnt_id or (tonumber(resource_logic:GetResourceNum(tnt_id)) or 0)<best.route_tnt) then
+            if not step.free_chest and best.route_tnt>0 and self:spendable_mining_tnt()<best.route_tnt then
                 self.status="目标通路需要雷管";self.detail="雷管不足，保留矿镐，等待补充后打通";return
             end
             if step.unknown then

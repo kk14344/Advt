@@ -135,7 +135,7 @@ namespace AandmAuto
 				if (logUiDirty && currentBottomTab == "log") FlushDeferredLogUi();
 				UpdateGamePollInterval();
 				KeepPageRunning();
-                if(Program.CheckinLaunch||Program.HarvestLaunch)keepScheduledWindowOpen=true;
+                if(Program.ScheduledLaunch)keepScheduledWindowOpen=true;
                 QueueFullRepaint();
             }
 			if (!backgroundMode)

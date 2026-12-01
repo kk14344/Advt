@@ -14,26 +14,47 @@ namespace AandmAuto {
   private DateTime nextScheduleProbeUtc=DateTime.MinValue;
   private DateTime harvestRegistrationRetryUtc=DateTime.MaxValue;
   private DateTime checkinRegistrationRetryUtc=DateTime.MaxValue;
-  private bool refreshSchedulePath;
+  private bool refreshSchedulePath, reconcileAllWindowsTasks;
   private bool checkinDaily, checkinFinished, keepScheduledWindowOpen;
   private bool refineDaily, refineFinished;
+  private bool scheduledPlanFinished, harvestTaskFinished;
+  private DateTime scheduledIdleCloseAtUtc=DateTime.MaxValue;
   private const string CheckinTaskFile="windows-checkin-task.xml";
   private string SchedulePath(){return Path.Combine(DataRoot(),"task-schedules-v2.json");}
   private void SaveSchedule(){string path=SchedulePath(),temp=path+".tmp";File.WriteAllText(temp,json.Serialize(scheduleBook));if(File.Exists(path))File.Replace(temp,path,null);else File.Move(temp,path);}
   private void SetupScheduling(){
    if(previewMode)return;
    bool harvestSettingsChanged=false;
+   bool migratedSilentFollowup=false;
+   bool legacyFollowupSmoke=Environment.GetEnvironmentVariable("AANDM_FOLLOWUP_SMOKE")=="1"
+    ||Environment.GetEnvironmentVariable("AANDM_REFINE_SMOKE")=="1";
    try{
     if(File.Exists(SchedulePath())){
      string raw=File.ReadAllText(SchedulePath());
      scheduleBook=json.Deserialize<ScheduleBook>(raw)??new ScheduleBook();
-     // 1.41 及更早的存档没有 RefineFollowup（炼化此前始终启用），升级时按开启处理；
-     // 矿车与矿山沿用用户已保存的值，缺失时同样按开启处理。
-     if(raw.IndexOf("\"RefineFollowup\"",StringComparison.Ordinal)<0){scheduleBook.RefineFollowup=true;harvestSettingsChanged=true;}
-     if(raw.IndexOf("\"MineFollowup\"",StringComparison.Ordinal)<0){scheduleBook.MineFollowup=true;harvestSettingsChanged=true;}
-     if(raw.IndexOf("\"EscortFollowup\"",StringComparison.Ordinal)<0){scheduleBook.EscortFollowup=true;harvestSettingsChanged=true;}
+     if(legacyFollowupSmoke){
+      // 保留旧版 1.41 升级烟测兼容路径。
+      if(raw.IndexOf("\"RefineFollowup\"",StringComparison.Ordinal)<0){scheduleBook.RefineFollowup=true;harvestSettingsChanged=true;}
+      if(raw.IndexOf("\"MineFollowup\"",StringComparison.Ordinal)<0){scheduleBook.MineFollowup=true;harvestSettingsChanged=true;}
+      if(raw.IndexOf("\"EscortFollowup\"",StringComparison.Ordinal)<0){scheduleBook.EscortFollowup=true;harvestSettingsChanged=true;}
+     }else if(scheduleBook.Version<3){
+      // v3 升级治理：旧版默认开启矿山/矿车/炼化续跑，导致未开启定时任务的用户也被注册 Windows 唤醒。
+      // 若用户从未启用自定义关窗自启、自动签到或任何自定义计划，则自动关闭静默续跑并清理旧系统任务。
+      bool hasEnabledPlan=scheduleBook.Plans!=null&&scheduleBook.Plans.Exists(p=>p!=null&&p.Enabled);
+      if(!scheduleBook.LaunchWhenClosed&&!scheduleBook.AutoCheckin&&!hasEnabledPlan){
+       if(scheduleBook.MineFollowup||scheduleBook.EscortFollowup||scheduleBook.RefineFollowup||(scheduleBook.Harvest!=null&&scheduleBook.Harvest.Count>0)){
+        scheduleBook.MineFollowup=false;
+        scheduleBook.EscortFollowup=false;
+        scheduleBook.RefineFollowup=false;
+        if(scheduleBook.Harvest!=null)scheduleBook.Harvest.Clear();
+        migratedSilentFollowup=true;
+       }
+      }
+      scheduleBook.Version=3;
+      harvestSettingsChanged=true;
+     }
      scheduleBook.NormalizeHarvestTimes();
-    }else{string old=Path.Combine(DataRoot(),"task-schedule.json");if(File.Exists(old)){scheduleBook=ScheduleBook.Migrate(json.Deserialize<ScheduleSettings>(File.ReadAllText(old)),DateTime.Now);harvestSettingsChanged=true;}else scheduleBook=new ScheduleBook();SaveSchedule();}
+    }else{string old=Path.Combine(DataRoot(),"task-schedule.json");if(File.Exists(old)){scheduleBook=ScheduleBook.Migrate(json.Deserialize<ScheduleSettings>(File.ReadAllText(old)),DateTime.Now);scheduleBook.Version=3;harvestSettingsChanged=true;}else scheduleBook=new ScheduleBook();SaveSchedule();}
     if(scheduleBook.Plans==null)scheduleBook.Plans=new List<SchedulePlan>();if(scheduleBook.Pending==null)scheduleBook.Pending=new List<ScheduleRun>();
     if(scheduleBook.Harvest==null)scheduleBook.Harvest=new List<HarvestRun>();
     bool stale=scheduleBook.Harvest.RemoveAll(r=>r==null||string.IsNullOrEmpty(r.Account)||r.Account=="0"||r.DueUtc==DateTime.MinValue)>0;
@@ -47,6 +68,7 @@ namespace AandmAuto {
      }else restoreScheduleCheckpoint=true;
     }
     if(harvestSettingsChanged)SaveSchedule();
+    if(migratedSilentFollowup)AddLog("已自动关闭旧版默认开启的后台续跑定时唤醒，并清理多余系统计划任务。",BlueColor);
    }catch(Exception e){
     scheduleBook=new ScheduleBook();AddLog("读取定时设置失败，已暂停计划："+e.Message,YellowColor);
     try{File.WriteAllText(Path.Combine(DataRoot(),"schedule-read-error.txt"),e.ToString());}catch{}
@@ -54,6 +76,7 @@ namespace AandmAuto {
    // 关闭的续跑项在启动时已被移除，Windows 定时任务需在首个计时周期同步。
    if(harvestSettingsChanged)harvestRegistrationRetryUtc=DateTime.MinValue;
    refreshSchedulePath=!Program.ScheduledLaunch;
+   reconcileAllWindowsTasks=!Program.ScheduledLaunch;
    scheduleTimer=new Timer{Interval=500};scheduleTimer.Tick+=ScheduleTick;scheduleTimer.Start();SetupTaskCommands();
   }
   private bool AnyTaskRunning(){return HasActiveTask||lastRunning||startRequested||taskInitializing;}
@@ -100,8 +123,24 @@ namespace AandmAuto {
    catch(Exception ex){checkinRegistrationRetryUtc=DateTime.UtcNow.AddMinutes(1);AddLog("Windows 自动签到登记失败："+ex.Message,YellowColor);}
   }
   private void CloseFinishedSchedule(){
-   if(keepScheduledWindowOpen||WindowState!=FormWindowState.Minimized)return;
-   if((Program.CheckinLaunch&&checkinFinished)||(Program.HarvestLaunch&&refineFinished))Close();
+   if(!Program.ScheduledLaunch||keepScheduledWindowOpen||WindowState!=FormWindowState.Minimized)return;
+   if(checkinFinished||refineFinished||harvestTaskFinished||scheduledPlanFinished){Close();return;}
+   if(scheduledIdleCloseAtUtc==DateTime.MaxValue)scheduledIdleCloseAtUtc=DateTime.UtcNow.AddSeconds(10);
+   else if(DateTime.UtcNow>=scheduledIdleCloseAtUtc)Close();
+  }
+  private void ReconcileDisabledWindowsTasksAsync(){
+   if(ScheduleBook.ShouldSkipWindowsTaskRegistration())return;
+   bool disableHarvest=!scheduleBook.Harvest.Exists(r=>scheduleBook.EnabledHarvest(r.Task));
+   bool disableCheckin=!scheduleBook.AutoCheckin;
+   bool disableMain=!(scheduleBook.LaunchWhenClosed&&scheduleBook.Plans.Exists(p=>p.Enabled));
+   var snapshot=json.Deserialize<ScheduleBook>(json.Serialize(scheduleBook));
+   string dataRoot=DataRoot(),exe=Application.ExecutablePath;
+   Task.Run(delegate{
+    if(disableHarvest){try{ScheduleBook.UpdateHarvestWindowsTask(snapshot,dataRoot,exe);}catch{}}
+    if(disableCheckin){try{ScheduleBook.UpdateCheckinWindowsTask(snapshot,dataRoot,exe);}catch{}}
+    if(disableMain){try{ScheduleBook.UpdateWindowsTask(snapshot,dataRoot,exe);}catch{}}
+    ScheduleBook.CleanupOrphanWindowsTasks();
+   });
   }
   private void CancelHarvest(string kind=null){
    if(scheduleBook.Harvest.RemoveAll(r=>kind==null||r.Task==kind)==0||previewMode)return;
@@ -116,10 +155,20 @@ namespace AandmAuto {
     DateTime utcNow=now.ToUniversalTime();
     if(refreshSchedulePath){
      refreshSchedulePath=false;
-     if(scheduleBook.Harvest.Count>0&&!CurrentScheduleLaunchPath("windows-harvest-task.xml"))SyncHarvestWindowsTask();
+     bool needHarvest=scheduleBook.Harvest.Exists(r=>scheduleBook.EnabledHarvest(r.Task));
+     if(needHarvest&&!CurrentScheduleLaunchPath("windows-harvest-task.xml"))SyncHarvestWindowsTask();
+     else if(!needHarvest&&File.Exists(Path.Combine(DataRoot(),"windows-harvest-task.xml")))SyncHarvestWindowsTask();
      if(scheduleBook.AutoCheckin&&!CurrentScheduleLaunchPath(CheckinTaskFile))SyncCheckinWindowsTask();
-     if(scheduleBook.LaunchWhenClosed&&scheduleBook.Plans.Exists(p=>p.Enabled)&&!CurrentScheduleLaunchPath("windows-task.xml"))
+     else if(!scheduleBook.AutoCheckin&&File.Exists(Path.Combine(DataRoot(),CheckinTaskFile)))SyncCheckinWindowsTask();
+     bool needMain=scheduleBook.LaunchWhenClosed&&scheduleBook.Plans.Exists(p=>p.Enabled);
+     if(needMain&&!CurrentScheduleLaunchPath("windows-task.xml"))
       ScheduleBook.UpdateWindowsTask(scheduleBook,DataRoot(),Application.ExecutablePath);
+     else if(!needMain&&File.Exists(Path.Combine(DataRoot(),"windows-task.xml")))
+      ScheduleBook.UpdateWindowsTask(scheduleBook,DataRoot(),Application.ExecutablePath);
+     if(reconcileAllWindowsTasks){
+      reconcileAllWindowsTasks=false;
+      ReconcileDisabledWindowsTasksAsync();
+     }
     }
     if(utcNow>=harvestRegistrationRetryUtc)SyncHarvestWindowsTask();
     if(scheduleBook.AutoCheckin&&utcNow>=checkinRegistrationRetryUtc)SyncCheckinWindowsTask();
@@ -144,7 +193,10 @@ namespace AandmAuto {
       try{SaveSchedule();}catch{scheduleBook.Checkpoint=checkpoint;throw;}
       int review=checkpoint.NeedsReview;
       AddLog(activeSchedule.Name+(review==0?"队列执行完成。":"剩余步骤结束，"+review+" 项中断步骤待核对。"),review==0?GreenColor:YellowColor);
-      scheduleActive=false;activeSchedule=null;return;
+      scheduleActive=false;activeSchedule=null;
+      scheduledPlanFinished=true;
+      nextScheduleProbeUtc=DateTime.MinValue;
+      return;
      }
      if(!coreReady||utcNow<nextScheduleProbeUtc)return;
      nextScheduleProbeUtc=utcNow.AddSeconds(1);
@@ -157,12 +209,14 @@ namespace AandmAuto {
      try{SaveSchedule();}catch{checkpoint.NextStep--;checkpoint.StepInFlight=false;throw;}
      AddLog(activeSchedule.Name+"："+step,BlueColor);
      if(step.Minutes>0)scheduledStepUntil=now.AddMinutes(step.Minutes);
+     scheduledIdleCloseAtUtc=DateTime.MaxValue;
      await StartAssistantTaskAsync(step.Task);return;
     }
     if(!coreReady||AnyTaskRunning()||utcNow<nextScheduleProbeUtc)return;
     if(!restoreScheduleCheckpoint&&scheduleBook.Pending.Count==0&&scheduleBook.DueHarvest(utcNow)==null&&!scheduleBook.CheckinDue(utcNow)){
      CloseFinishedSchedule();return;
     }
+    scheduledIdleCloseAtUtc=DateTime.MaxValue;
     nextScheduleProbeUtc=utcNow.AddSeconds(3);
     if(webView.CoreWebView2.IsSuspended) KeepPageRunning();
     int generation=taskGeneration, page=pageGeneration;

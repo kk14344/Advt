@@ -158,6 +158,7 @@ namespace AandmAuto
 
         private async Task RunScheduleSmokeAsync()
         {
+            keepScheduledWindowOpen=true;
             var checks=new Dictionary<string,bool>();
             string error="";
             string trace="";
@@ -215,6 +216,63 @@ namespace AandmAuto
             if(result=="failed")error+="\nCalls: "+trace+"\n"+txtLog.Text;
             File.WriteAllText(Path.Combine(DataRoot(),"schedule-smoke.json"),json.Serialize(new {result,checks,error}));
             Close();
+        }
+
+        private async Task RunScheduledPlanAutoCloseSmokeAsync()
+        {
+            string path=Path.Combine(DataRoot(),"schedule-autoclose-smoke.json");
+            var checks=new Dictionary<string,bool>();
+            string error="";
+            if(!Program.ScheduledLaunch){
+                pollTimer.Stop();
+                await Task.Delay(1200);
+                var saved=json.Deserialize<ScheduleBook>(File.ReadAllText(SchedulePath()));
+                checks["migratedVersion"]=saved.Version==3;
+                checks["silentFollowupsDisabled"]=!saved.MineFollowup&&!saved.EscortFollowup&&!saved.RefineFollowup&&!saved.AutoCheckin;
+                checks["harvestCleared"]=saved.Harvest==null||saved.Harvest.Count==0;
+                checks["staleHarvestXmlDeleted"]=!File.Exists(Path.Combine(DataRoot(),"windows-harvest-task.xml"));
+                bool ok=checks.Count==4&&!checks.ContainsValue(false);
+                File.WriteAllText(path,json.Serialize(new {result=ok?"passed":"failed",checks,error}));
+                Close();
+                return;
+            }
+            FormClosed+=delegate{
+                checks["planFinished"]=scheduledPlanFinished&&!scheduleActive&&!IsTaskRunning(AssistantTaskKind.Daily);
+                checks["pendingEmpty"]=scheduleBook.Pending.Count==0&&scheduleBook.Checkpoint==null;
+                bool passed=checks.Count==5&&!checks.ContainsValue(false)&&error.Length==0;
+                File.WriteAllText(path,json.Serialize(new {result=passed?"passed":"failed",checks,error}));
+            };
+            try
+            {
+                checks["startsMinimized"]=Program.ScheduledLaunch&&!Program.CheckinLaunch&&!Program.HarvestLaunch&&WindowState==FormWindowState.Minimized&&GetForegroundWindow()!=Handle;
+                pollTimer.Stop();
+                webView.CoreWebView2.NavigateToString("<!doctype html><meta charset='utf-8'>Scheduled plan autoclose test");
+                for(int tick=0;tick<30;tick++){
+                    if((await ExecuteScriptAsync("Boolean(window.__MWA_APP_VERSION)"))=="true")break;
+                    await Task.Delay(100);
+                }
+                await ExecuteScriptAsync(@"
+                  window.canFinish=false;window.calls=0;
+                  window.__MWA_APP={ready:function(){return true;},cancelTask:function(){},runLua:function(code){
+                    if(code.indexOf('harvest_account()')>=0)return 'world:TEST';
+                    if(code.indexOf('start_daily(true)')>=0){calls++;return true;}
+                    if(code.indexOf('daily_step')>=0)return {
+                      done:window.canFinish,wait:!window.canFinish,message:'定时日常自动关闭验收',
+                      dailyReport:{account:'TEST',day:1,rows:[{key:'1',name:'日常',status:'已处理'}]}
+                    };
+                    return null;
+                  }};");
+                for(int tick=0;tick<30;tick++){
+                    if((await ExecuteScriptAsync("window.calls"))=="1"&&IsTaskRunning(AssistantTaskKind.Daily))break;
+                    await Task.Delay(250);
+                }
+                checks["startsDailyOnce"]=IsTaskRunning(AssistantTaskKind.Daily)&&(await ExecuteScriptAsync("window.calls"))=="1";
+                checks["staysMinimized"]=WindowState==FormWindowState.Minimized&&GetForegroundWindow()!=Handle;
+                await ExecuteScriptAsync("window.canFinish=true");
+                await Task.Delay(4000);
+                if(!IsDisposed){error="定时日常完成后窗口仍未自动关闭";Close();}
+            }
+            catch(Exception ex){if(!IsDisposed){error=ex.ToString();Close();}}
         }
     }
 }

@@ -123,7 +123,7 @@ namespace AandmAuto
         public long LastCheckinSlot {get;set;}
         private static readonly int[] CheckinHours = {0, 12, 18};
         private static readonly TimeSpan CheckinOffset = TimeSpan.FromHours(8);
-        public ScheduleBook(){Version=2;Plans=new List<SchedulePlan>();Pending=new List<ScheduleRun>();Harvest=new List<HarvestRun>();MineFollowup=EscortFollowup=RefineFollowup=true;}
+        public ScheduleBook(){Version=3;Plans=new List<SchedulePlan>();Pending=new List<ScheduleRun>();Harvest=new List<HarvestRun>();}
         public static DateTime CheckinSlotUtc(DateTime utcNow)
         {
             DateTime gameTime=utcNow+CheckinOffset;
@@ -275,8 +275,8 @@ namespace AandmAuto
             return "<?xml version=\"1.0\" encoding=\"utf-16\"?><Task version=\"1.2\" xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\"><Triggers>"+triggers+"</Triggers><Principals><Principal id=\"User\"><UserId>"+SecurityElement.Escape(sid)+"</UserId><LogonType>InteractiveToken</LogonType><RunLevel>LeastPrivilege</RunLevel></Principal></Principals><Settings><MultipleInstancesPolicy>IgnoreNew</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><StartWhenAvailable>true</StartWhenAvailable><ExecutionTimeLimit>PT0S</ExecutionTimeLimit></Settings><Actions Context=\"User\"><Exec><Command>"+SecurityElement.Escape(exe)+"</Command><Arguments>"+SecurityElement.Escape(args)+"</Arguments><WorkingDirectory>"+SecurityElement.Escape(Path.GetDirectoryName(exe))+"</WorkingDirectory></Exec></Actions></Task>";
         }
         internal static bool HasDueFile(string root,DateTime now){
-            string file=Path.Combine(root,"task-schedules-v2.json");if(!File.Exists(file))return true;
-            try{var book=new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<ScheduleBook>(File.ReadAllText(file));book.NormalizeHarvestTimes();if(book.DueHarvest(now.ToUniversalTime())!=null)return true;if(!book.LaunchWhenClosed)return false;if(book.Checkpoint!=null&&book.Checkpoint.IsValid())return true;book.CollectDue(now);return book.Pending.Exists(r=>!r.Expired(now));}catch{return true;}
+            string file=Path.Combine(root,"task-schedules-v2.json");if(!File.Exists(file))return false;
+            try{var book=new System.Web.Script.Serialization.JavaScriptSerializer().Deserialize<ScheduleBook>(File.ReadAllText(file));if(book==null)return false;book.NormalizeHarvestTimes();if(book.DueHarvest(now.ToUniversalTime())!=null)return true;if(!book.LaunchWhenClosed)return false;if(book.Checkpoint!=null&&book.Checkpoint.IsValid())return true;book.CollectDue(now);return book.Pending.Exists(r=>!r.Expired(now));}catch{return false;}
         }
         internal static bool HasDueCheckinFile(string root,DateTime utcNow)
         {
@@ -327,6 +327,49 @@ namespace AandmAuto
                 if(Environment.GetEnvironmentVariable(smokeFlags[i])=="1")return true;
             }
             return false;
+        }
+        internal static void CleanupOrphanWindowsTasks(){
+            if(ShouldSkipWindowsTaskRegistration())return;
+            try{
+                string sid=System.Security.Principal.WindowsIdentity.GetCurrent().User.Value;
+                string prefix="AandmAutoDaily-"+sid;
+                string csv=RunSchtasks("/Query /FO CSV /NH",5000);
+                if(string.IsNullOrEmpty(csv))return;
+                var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                using(var reader=new StringReader(csv)){
+                    string line;
+                    while((line=reader.ReadLine())!=null){
+                        int q1=line.IndexOf('"');if(q1<0)continue;
+                        int q2=line.IndexOf('"',q1+1);if(q2<=q1)continue;
+                        string name=line.Substring(q1+1,q2-q1-1).TrimStart('\\');
+                        if(!name.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)||!seen.Add(name))continue;
+                        string xml=RunSchtasks("/Query /TN \""+name+"\" /XML",5000);
+                        string cmd=ExtractTaskCommand(xml);
+                        if(!string.IsNullOrEmpty(cmd)&&!File.Exists(cmd)){
+                            RunSchtasks("/Delete /TN \""+name+"\" /F",5000);
+                        }
+                    }
+                }
+            }catch{}
+        }
+        internal static string ExtractTaskCommand(string xml){
+            if(string.IsNullOrEmpty(xml))return null;
+            int a=xml.IndexOf("<Command>",StringComparison.OrdinalIgnoreCase);if(a<0)return null;
+            a+=9;
+            int b=xml.IndexOf("</Command>",a,StringComparison.OrdinalIgnoreCase);if(b<=a)return null;
+            string raw=xml.Substring(a,b-a).Trim();
+            raw=raw.Replace("&amp;","&").Replace("&lt;","<").Replace("&gt;",">").Replace("&quot;","\"").Replace("&apos;","'");
+            if(raw.Length>=2&&raw[0]=='"'&&raw[raw.Length-1]=='"')raw=raw.Substring(1,raw.Length-2);
+            return raw;
+        }
+        private static string RunSchtasks(string args,int timeoutMs){
+            try{
+                using(var process=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("schtasks.exe",args){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true})){
+                    var output=process.StandardOutput.ReadToEndAsync();var error=process.StandardError.ReadToEndAsync();
+                    if(!process.WaitForExit(timeoutMs)){try{process.Kill();}catch{}return null;}
+                    return process.ExitCode==0?output.Result:null;
+                }
+            }catch{return null;}
         }
         private static void ApplyWindowsTask(string name,string path,string xml){
             bool install=xml!=null;

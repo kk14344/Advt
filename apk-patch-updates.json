@@ -3,20 +3,20 @@
   "format": "aam-hot-patch-index",
   "channel": "apk_pro",
   "baseVersion": "aam-r10-base",
-  "latestVersion": "r11.4",
-  "latestVersionCode": 21,
+  "latestVersion": "r11-storefix.8",
+  "latestVersionCode": 32,
   "mode": "full",
-  "fileName": "aam_patch_r11.4.zip",
-  "sizeBytes": 1558271,
-  "zipSha256": "e14b40e3a357aa385c37f9c2c15e28e6f9c1f7947b062f44d67c0d84f42146a8",
-  "contentSha256": "22de887cc6206699146ec5f99fa49bdf113b93cfa743e41e52b77dde0a57108e",
-  "fileCount": 141,
-  "changelog": "更新集市／神秘商店、藏宝图／宝藏商店、招募心愿入口、心愿池、升星工作台五处原生界面；四维以图标显示。高达、炒面、可乐、爱心类商品购买后进入资源背包，友情点数商品按面值入账。累计包含 r11.3 修复。",
-  "downloadUrl": "https://raw.githubusercontent.com/kk14344/Advt/apk-patches/aam_patch_r11.4.zip",
+  "fileName": "aam_patch_r11-storefix.8.zip",
+  "sizeBytes": 1643209,
+  "zipSha256": "e94bd02f67efb0f71c1fc0b8354cf451a4b9c948f4cb0510bbbad5004f763344",
+  "contentSha256": "a400b19e5b0a2d7b46965922e08ebfe8aa2048cfc4f5eac9ce7c99d134f43889",
+  "fileCount": 154,
+  "changelog": "优化界面显示，默认关闭右下角帧率调试信息（保留设置内 60/90 帧切换）；整合大存档分片加载与登录门禁修复、商店点击热区修复、许愿池百连与 Toast 提示、以及一键强化 0.5 秒飞入回弹动画。",
+  "downloadUrl": "https://raw.githubusercontent.com/kk14344/Advt/apk-patches/aam_patch_r11-storefix.8.zip",
   "mirrors": [
     "https://ghfast.top/",
     "https://gh-proxy.com/",
     "https://mirror.ghproxy.com/"
   ],
-  "publishedAt": "2026-11-30T15:41:26Z"
+  "publishedAt": "2026-12-01T09:08:15Z"
 }

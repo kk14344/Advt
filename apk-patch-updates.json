@@ -3,20 +3,20 @@
   "format": "aam-hot-patch-index",
   "channel": "apk_pro",
   "baseVersion": "aam-r10-base",
-  "latestVersion": "r11-storefix.21",
-  "latestVersionCode": 45,
+  "latestVersion": "r11-storefix.23",
+  "latestVersionCode": 47,
   "mode": "full",
-  "fileName": "aam_patch_r11-storefix.21.zip",
-  "sizeBytes": 3193940,
-  "zipSha256": "7102b051808b6bb51ba3cc8b69600feeb09465ae3f2a3880ef923c7eab2405ec",
-  "contentSha256": "988b1ffa519582bcdc6e06af9d70f9ae3bc6c7d66ad4f6ad1f60e33bcea4ef9e",
-  "fileCount": 238,
-  "changelog": "紧急修复全面屏与长屏手机（20:9/21:9）进游戏后整体画面下移、顶部黑条与底栏导航按钮被遮挡问题，同时精简「星轨盛典」12档里程碑说明文字防重叠；全量包含星轨科技树21节点与多图联勘、「星轨盛典」常驻活动、藏宝图自动挖掘与完图秒开商店、藏宝图商店矿石转升星石及青空雕像加成、阵容诊断实验室、佣兵筛选/批量锻造与背包原生「邮箱取件」入口。",
-  "downloadUrl": "https://raw.githubusercontent.com/kk14344/Advt/apk-patches/aam_patch_r11-storefix.21.zip",
+  "fileName": "aam_patch_r11-storefix.23.zip",
+  "sizeBytes": 3179543,
+  "zipSha256": "facc391834ac296d095eadaf38ec097a4a90a941d13d351fa3d6b0ef3f2aa9f5",
+  "contentSha256": "332f1fa7fa2e9e851aa0322e6a8a09e59c91a44d0f9954803d4e569144beb896",
+  "fileCount": 240,
+  "changelog": "六项藏宝图与全局体验重磅升级（全量包含历史版本全部功能）：1) 彻底修复藏宝图商店商品卡与价格按钮吃触摸导致的滑动困难与误买，开启惯性回弹滚动并留出独立右侧滚动条细槽；2) 多图联合寻宝弹窗默认直接选中当前可用最大张数 MAX；3) 全局普通「获得物品/资源/藏宝图」弹窗升级为不锁屏「物品飞入背包」抛物线动画与入包汇总条（保留新佣兵/宿命武器/出阵+1等特殊弹窗）；4) 连图巡航与商店「买完·开启下一张图」全面支持 C4 多图联勘与并发安全排队，修复联勘偶发失败；5) 商店底部「开启下一张」升级为醒目原生绿色像素按钮；6) 修复自动挖矿挖到普通金属矿石后因未先收取矿石导致自动挖停止的问题。",
+  "downloadUrl": "https://raw.githubusercontent.com/kk14344/Advt/apk-patches/aam_patch_r11-storefix.23.zip",
   "mirrors": [
     "https://ghfast.top/",
     "https://gh-proxy.com/",
     "https://mirror.ghproxy.com/"
   ],
-  "publishedAt": "2026-12-02T03:21:35Z"
+  "publishedAt": "2026-12-02T05:37:06Z"
 }

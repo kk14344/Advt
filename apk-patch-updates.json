@@ -3,20 +3,20 @@
   "format": "aam-hot-patch-index",
   "channel": "apk_pro",
   "baseVersion": "aam-r10-base",
-  "latestVersion": "r11-storefix.8",
-  "latestVersionCode": 32,
+  "latestVersion": "r11-storefix.20",
+  "latestVersionCode": 44,
   "mode": "full",
-  "fileName": "aam_patch_r11-storefix.8.zip",
-  "sizeBytes": 1643209,
-  "zipSha256": "e94bd02f67efb0f71c1fc0b8354cf451a4b9c948f4cb0510bbbad5004f763344",
-  "contentSha256": "a400b19e5b0a2d7b46965922e08ebfe8aa2048cfc4f5eac9ce7c99d134f43889",
-  "fileCount": 154,
-  "changelog": "优化界面显示，默认关闭右下角帧率调试信息（保留设置内 60/90 帧切换）；整合大存档分片加载与登录门禁修复、商店点击热区修复、许愿池百连与 Toast 提示、以及一键强化 0.5 秒飞入回弹动画。",
-  "downloadUrl": "https://raw.githubusercontent.com/kk14344/Advt/apk-patches/aam_patch_r11-storefix.8.zip",
+  "fileName": "aam_patch_r11-storefix.20.zip",
+  "sizeBytes": 3194668,
+  "zipSha256": "db5e0e511690d3852fd387bf88ed82887e7ab16e5e60814bae41fad4b877f4b9",
+  "contentSha256": "25734af5ab12c639eca17164a280f8e0b7c81c6b56968d5907f3a4b2b80b3fb5",
+  "fileCount": 238,
+  "changelog": "重磅更新「星轨科技树 · 藏宝图全自动体系」与多项体验优化：新增21节点三系星轨考古科技树与多图联勘系统，并同步上线常驻活动「星轨盛典」（12档里程碑双线返还手记与核心）；藏宝图支持一键常驻自动挖掘、自动矿工包补镐、自动静默清普通巨魔（含碎裂特效）、星盘雷达扫频与分层爆裂特效，完图秒弹商店不再干等；藏宝图商店矿石池全面替换为20-100升星石并大幅提升青空雕像出率与数量；新增阵容诊断实验室（100场离线战报模拟）、佣兵品质快捷筛选、安全批量锻造与背包原生「邮箱取件」快捷入口；修复大量未读邮件导致登录黑屏与挖矿高帧率卡顿问题。",
+  "downloadUrl": "https://raw.githubusercontent.com/kk14344/Advt/apk-patches/aam_patch_r11-storefix.20.zip",
   "mirrors": [
     "https://ghfast.top/",
     "https://gh-proxy.com/",
     "https://mirror.ghproxy.com/"
   ],
-  "publishedAt": "2026-12-01T09:08:15Z"
+  "publishedAt": "2026-12-02T02:51:47Z"
 }

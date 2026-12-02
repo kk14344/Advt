@@ -3,20 +3,20 @@
   "format": "aam-hot-patch-index",
   "channel": "apk_pro",
   "baseVersion": "aam-r10-base",
-  "latestVersion": "r11-storefix.24",
-  "latestVersionCode": 48,
+  "latestVersion": "r11-storefix.25",
+  "latestVersionCode": 49,
   "mode": "full",
-  "fileName": "aam_patch_r11-storefix.24.zip",
-  "sizeBytes": 3181716,
-  "zipSha256": "321b24dd7e5ef0a64b6a8e1b908bf1dbf599abd041d4f4ee76460b9c28d7b91d",
-  "contentSha256": "43232ba7c214148de23e78b93e809b77acf43b4f949241918988c6faca00e9bf",
-  "fileCount": 240,
-  "changelog": "考古科技与藏宝图商店深度修复（全量包含历史版本全部功能）：1) 修复身上有已开挖或已完图藏宝图时无法解锁「永动钻机核」等顶端核心的致命Bug，并支持空闲/完图解锁后自动装备；2) 修复科技树弹窗(z=9999)遮挡原生错误提示(z=1400)导致操作被拒时无任何反馈的问题，新增面板顶层提示横幅；3) 修复已完图状态下仍被误判为「开挖中」导致 200/200 过载充能无法引爆且错误显示「充能中」、以及无法切换核心的问题（兼容旧存档完图兜底）；4) 修复「总览」弹窗内商店折扣、商店品质升阶、完图返图概率三项字段名不匹配导致永远显示 0% 的问题；5) 修复刚打开科技树立即点击升级/解锁会被同步 query 吞掉的问题，支持写操作自动排队执行；6) 修复科技树节点用 cc.Node 导致按住图标无法滑动 ScrollView 的问题，升级为 ccui.Layout + 惯性回弹 + 14px 防误触；7) 优化顶端核心交互与修正「T3 宗师星域·核心模组区」与「鉴宝眼光」文字重叠；8) 修复金图升阶与王图商店刷不出四色觉醒雕像（巨魔/树木/染色/青空雕像，即小红黄蓝绿人）的问题：解除 v19 对巨魔雕像(18)的误替换，并在 6/7 号高阶商品位补齐四色雕像且解除王图排除。",
-  "downloadUrl": "https://raw.githubusercontent.com/kk14344/Advt/apk-patches/aam_patch_r11-storefix.24.zip",
+  "fileName": "aam_patch_r11-storefix.25.zip",
+  "sizeBytes": 3189433,
+  "zipSha256": "ff0dd05949e84af53bb752071a8e54b7fbfe80257315ba7bbabcd9b7948143c0",
+  "contentSha256": "b943b52380b8d7d5e4f8c0a9476942f56f442232f100972cf334d2d9735985f2",
+  "fileCount": 242,
+  "changelog": "四项核心体验紧急修复与增强（全量包含历史版本全部功能）：1) 【紧急修复】修复佣兵列表筛选器把稀疏 instance_id 表误判为数组，导致解雇过早期佣兵后列表只显示 1 名主角/彩卡显示 0 人的问题（原佣兵全部完好保留，更新即恢复全部显示）；2) 修复阵容界面拖动换位（FPS 降级/视口边缘跳过坐标更新）与左右滑切阵容（旧组未隐藏与提前解触）导致的卡面重叠问题，并收紧横向切换手势防误触；3) 取消一次性解雇 400 人硬上限，重构勾选高亮为仅复用屏幕可见 40 格 + O(N) 哈希校验 + 按每 500 人自动静默分片发包，数千佣兵一键勾选/解雇秒完成不卡死；4) 解除「泰坦之种」「大物语之汤」「以太蘑菇」「东方的秘药」「巨人之力药水」(5000001~5000005) 每日使用 1 次上限，并补全服务端永久战力加成持久化。",
+  "downloadUrl": "https://raw.githubusercontent.com/kk14344/Advt/apk-patches/aam_patch_r11-storefix.25.zip",
   "mirrors": [
     "https://ghfast.top/",
     "https://gh-proxy.com/",
     "https://mirror.ghproxy.com/"
   ],
-  "publishedAt": "2026-12-02T07:12:21Z"
+  "publishedAt": "2026-12-02T07:35:00Z"
 }

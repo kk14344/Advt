@@ -3,20 +3,20 @@
   "format": "aam-hot-patch-index",
   "channel": "apk_pro",
   "baseVersion": "aam-r10-base",
-  "latestVersion": "r11-storefix.25",
-  "latestVersionCode": 49,
+  "latestVersion": "r11-storefix.26",
+  "latestVersionCode": 50,
   "mode": "full",
-  "fileName": "aam_patch_r11-storefix.25.zip",
-  "sizeBytes": 3189433,
-  "zipSha256": "ff0dd05949e84af53bb752071a8e54b7fbfe80257315ba7bbabcd9b7948143c0",
-  "contentSha256": "b943b52380b8d7d5e4f8c0a9476942f56f442232f100972cf334d2d9735985f2",
+  "fileName": "aam_patch_r11-storefix.26.zip",
+  "sizeBytes": 3191434,
+  "zipSha256": "d9d715025b91b33b8d090f13a364f7748530dd54846e3b1eb12b5bbd4f9f03fb",
+  "contentSha256": "b2a52260c41b8d47cc0824474923020f217d558ef5289cfde8c947c21c631c78",
   "fileCount": 242,
-  "changelog": "四项核心体验紧急修复与增强（全量包含历史版本全部功能）：1) 【紧急修复】修复佣兵列表筛选器把稀疏 instance_id 表误判为数组，导致解雇过早期佣兵后列表只显示 1 名主角/彩卡显示 0 人的问题（原佣兵全部完好保留，更新即恢复全部显示）；2) 修复阵容界面拖动换位（FPS 降级/视口边缘跳过坐标更新）与左右滑切阵容（旧组未隐藏与提前解触）导致的卡面重叠问题，并收紧横向切换手势防误触；3) 取消一次性解雇 400 人硬上限，重构勾选高亮为仅复用屏幕可见 40 格 + O(N) 哈希校验 + 按每 500 人自动静默分片发包，数千佣兵一键勾选/解雇秒完成不卡死；4) 解除「泰坦之种」「大物语之汤」「以太蘑菇」「东方的秘药」「巨人之力药水」(5000001~5000005) 每日使用 1 次上限，并补全服务端永久战力加成持久化。",
-  "downloadUrl": "https://raw.githubusercontent.com/kk14344/Advt/apk-patches/aam_patch_r11-storefix.25.zip",
+  "changelog": "四项根因级紧急修复（全量包含历史版本全部功能）：1) 【防回档根因修复】修复重启后 handleMessage 先读根目录旧 troop_save.json 再加载批量引擎导致的佣兵/容量/刚合成佣兵（如土尸坤）回档问题（S01），补全批量快照提交后自动原子物化到根目录与账号目录（S02）、藏宝图保存纳入影子事务防旧快照覆盖（S08）、修复矿区延迟保存未声明变量 persistedMining 抛错丢进度（S11）、导入/切号完整清理内存与引擎缓存（S03）；2) 【卡面叠层根因修复】彻底修复阵容界面上下拖动与左右滑切阵容时卡面叠层错位问题（移除 Cocos2d-x 3.4 ScrollView 卡片 setCameraMask(0)/PauseTree 缺陷，仅休眠彩虹装饰子节点）；3) 修复藏宝图商店购买或刷新后，矿区主界面左侧线索数未同步刷新的问题；4) 修复心愿祈愿池在背包存在同编号道具（如 201/210/301）时误报「物品不存在」且抽卡按钮灰掉锁死的问题。",
+  "downloadUrl": "https://raw.githubusercontent.com/kk14344/Advt/apk-patches/aam_patch_r11-storefix.26.zip",
   "mirrors": [
     "https://ghfast.top/",
     "https://gh-proxy.com/",
     "https://mirror.ghproxy.com/"
   ],
-  "publishedAt": "2026-12-02T07:35:00Z"
+  "publishedAt": "2026-12-02T08:31:41Z"
 }

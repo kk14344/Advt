@@ -3,20 +3,20 @@
   "format": "aam-hot-patch-index",
   "channel": "apk_pro",
   "baseVersion": "aam-r10-base",
-  "latestVersion": "r11-storefix.26",
-  "latestVersionCode": 50,
+  "latestVersion": "r11-storefix.40",
+  "latestVersionCode": 64,
   "mode": "full",
-  "fileName": "aam_patch_r11-storefix.26.zip",
-  "sizeBytes": 3191434,
-  "zipSha256": "d9d715025b91b33b8d090f13a364f7748530dd54846e3b1eb12b5bbd4f9f03fb",
-  "contentSha256": "b2a52260c41b8d47cc0824474923020f217d558ef5289cfde8c947c21c631c78",
-  "fileCount": 242,
-  "changelog": "四项根因级紧急修复（全量包含历史版本全部功能）：1) 【防回档根因修复】修复重启后 handleMessage 先读根目录旧 troop_save.json 再加载批量引擎导致的佣兵/容量/刚合成佣兵（如土尸坤）回档问题（S01），补全批量快照提交后自动原子物化到根目录与账号目录（S02）、藏宝图保存纳入影子事务防旧快照覆盖（S08）、修复矿区延迟保存未声明变量 persistedMining 抛错丢进度（S11）、导入/切号完整清理内存与引擎缓存（S03）；2) 【卡面叠层根因修复】彻底修复阵容界面上下拖动与左右滑切阵容时卡面叠层错位问题（移除 Cocos2d-x 3.4 ScrollView 卡片 setCameraMask(0)/PauseTree 缺陷，仅休眠彩虹装饰子节点）；3) 修复藏宝图商店购买或刷新后，矿区主界面左侧线索数未同步刷新的问题；4) 修复心愿祈愿池在背包存在同编号道具（如 201/210/301）时误报「物品不存在」且抽卡按钮灰掉锁死的问题。",
-  "downloadUrl": "https://raw.githubusercontent.com/kk14344/Advt/apk-patches/aam_patch_r11-storefix.26.zip",
+  "fileName": "aam_patch_r11-storefix.40.zip",
+  "sizeBytes": 3494332,
+  "zipSha256": "2b05ba6bf4f87a1592592a657e5e2bd06d480948058492920220fd541e1857d1",
+  "contentSha256": "f9a8020e929cdb6c2c983981f856b1a3c150192b3e036cdb6889236aa046a721",
+  "fileCount": 315,
+  "changelog": "修复手机存档卡死：长字符串解析改为线性分段合并，消除重复序列化及相同分区重复解析；保留存档备份、校验与失败保护。存档安全修复：移除失败后的直接覆盖；加入写后校验、有效备份恢复和写入失败保护；切换账号、导入与回滚中断后可恢复；血钻账本与活动进度纳入批量原子结算；切号前预检目标批量快照；拦截竞技场重复挑战请求和重复回包；减少大档重复保存。保留完整历史回执及原有游戏数据格式。",
+  "downloadUrl": "https://raw.githubusercontent.com/kk14344/Advt/apk-patches/aam_patch_r11-storefix.40.zip",
   "mirrors": [
     "https://ghfast.top/",
     "https://gh-proxy.com/",
     "https://mirror.ghproxy.com/"
   ],
-  "publishedAt": "2026-12-02T08:31:41Z"
+  "publishedAt": "2026-12-04T11:08:03Z"
 }

@@ -91,12 +91,7 @@ namespace AandmAuto
         private async Task SyncEncounterClearDaysAsync()
         {
             LoadEncounterClearDays();
-            var code = new StringBuilder("return __MWA:set_encounter_clear_days({");
-            foreach (var entry in encounterClearDays)
-                code.Append('[').Append(LuaStringLiteral(entry.Key)).Append("]=")
-                    .Append(entry.Value.ToString(CultureInfo.InvariantCulture)).Append(',');
-            code.Append("})");
-            await ExecuteLuaAsync(code.ToString());
+            await InvokeCreatorRawAsync("set_encounter_clear_days", new { days = encounterClearDays });
         }
     }
 }

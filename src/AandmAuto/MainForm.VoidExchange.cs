@@ -12,7 +12,7 @@ namespace AandmAuto
 		private async void BtnVoidExchange_Click(object sender, EventArgs e)
 		{
 			if (IsTaskRunning(AssistantTaskKind.VoidExchange)) { CancelScheduledQueue(); StopVoidExchange(); AddLog("已停止虚空奖励兑换。", YellowColor); return; }
-			if (!CanStartTask()) return;
+			if (!CanStartCreatorTask()) return;
 			await StartVoidExchangeAsync();
 		}
 
@@ -24,7 +24,7 @@ namespace AandmAuto
 			{
 				if (lastRunning || startRequested) await StopAutomationAsync();
 				if (generation != taskGeneration) return;
-				if (!await InitializeTaskAsync("__MWA:start_void_exchange(); return true")) return;
+if (!await InitializeCreatorTaskAsync("start_void_exchange", null)) return;
 				await TryVoidExchangeStepAsync();
 			}
 			catch (Exception ex)
@@ -45,7 +45,7 @@ namespace AandmAuto
 			int generation = taskGeneration;
 			try
 			{
-				string resultJson = await ExecuteLuaAsync("return __MWA:void_exchange_step()");
+				string resultJson = await InvokeCreatorRawAsync("void_exchange_step", null);
 				if (generation != taskGeneration) return;
 				if (string.IsNullOrEmpty(resultJson) || resultJson == "null")
 				{

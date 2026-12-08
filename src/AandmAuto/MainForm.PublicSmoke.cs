@@ -22,7 +22,7 @@ namespace AandmAuto
                 while(watch.Elapsed.TotalSeconds<75)
                 {
                     await Task.Delay(500);
-                    probe=await ExecuteScriptAsync("(function(){var a=window.__MWA_APP;var r=!!(a&&a.ready());return {ready:r,api:!!a,scene:r?a.runLua('return require(\"scene.scene_manager\"):GetCurrentSceneName()'):null,enabled:!!(a&&a.getConfig().enabled),canvas:document.querySelectorAll('canvas').length};})()");
+                    probe=await ExecuteScriptAsync("(function(){var a=window.__MWA_APP;var r=!!(a&&a.ready());var ls=r?a.runCmd('login_state',{}):null;return {ready:r,api:!!a,scene:ls&&ls.phase?(ls.phase==='ready'?'world':'login'):null,enabled:!!(a&&a.getConfig().enabled),canvas:document.querySelectorAll('canvas').length};})()");
                     var state=json.Deserialize<Dictionary<string,object>>(probe);
                     ready=GetBool(state,"ready");
                     if(ready && coreSeconds==0)coreSeconds=watch.Elapsed.TotalSeconds;
@@ -38,12 +38,12 @@ namespace AandmAuto
                 if(ready)
                 {
                     startupResources=await ExecuteScriptAsync("(function(){var p=performance.getEntriesByType('resource').filter(function(e){return new URL(e.name).pathname.indexOf('/assets-bootstrap/part.')===0});return {requests:p.length,transferredBytes:p.reduce(function(n,e){return n+e.transferSize},0),decodedBytes:p.reduce(function(n,e){return n+e.decodedBodySize},0)}})()");
-                    await ExecuteScriptAsync("(function(){var e=window.__AANDM.engine;window.__realBgCount=0;window.__realBgOriginal=e.onTick;window.__realBgWrapped=function(){window.__realBgCount++;if(window.__realBgOriginal)return window.__realBgOriginal.apply(this,arguments);};e.onTick=window.__realBgWrapped;})()");
+                    int beforeFrames=GetInt(json.Deserialize<Dictionary<string,object>>(await ExecuteScriptAsync("(function(){var s=window.__MWA_BACKGROUND&&window.__MWA_BACKGROUND.getStats?window.__MWA_BACKGROUND.getStats():{};return {frames:(s.nativeFrames||0)+(s.fallbackFrames||0)};})()")),"frames");
                     WindowState=System.Windows.Forms.FormWindowState.Minimized;KeepPageRunning();
                     await Task.Delay(15000);
-                    var live=json.Deserialize<Dictionary<string,object>>(await ExecuteScriptAsync("({ticks:window.__realBgCount,running:window.__AANDM.engine.running,background:window.__AANDM.engine.background})"));
-                    backgroundTicks=GetInt(live,"ticks");backgroundRunning=backgroundTicks>40&&GetBool(live,"running")&&!GetBool(live,"background");
-                    await ExecuteScriptAsync("(function(){var e=window.__AANDM.engine;if(e.onTick===window.__realBgWrapped)e.onTick=window.__realBgOriginal;})()");
+                    int afterFrames=GetInt(json.Deserialize<Dictionary<string,object>>(await ExecuteScriptAsync("(function(){var s=window.__MWA_BACKGROUND&&window.__MWA_BACKGROUND.getStats?window.__MWA_BACKGROUND.getStats():{};return {frames:(s.nativeFrames||0)+(s.fallbackFrames||0)};})()")),"frames");
+                    // Idle minimized Creator pages intentionally throttle fallback frames to ~400ms (up to ~37/15s).
+                    backgroundTicks=Math.Max(0,afterFrames-beforeFrames);backgroundRunning=backgroundTicks>=12;
                     WindowState=System.Windows.Forms.FormWindowState.Normal;
                     await Task.Delay(1500);
                     using(var stream=File.Create(Path.Combine(DataRoot(),"public-login-preview.png")))
@@ -80,10 +80,11 @@ namespace AandmAuto
             while (core.IsSuspended && watch.ElapsedMilliseconds < 3000)
                 await Task.Delay(50);
             bool restored = !core.IsSuspended && ControllerIsVisible();
-            string scene = await ExecuteLuaAsync("return require('scene.scene_manager'):GetCurrentSceneName()");
+            var loginState = NormalizeCreatorLoginState(await InvokeCreatorDecodedAsync("login_state", null) as Dictionary<string, object>);
+            string scene = loginState == null ? "" : GetString(loginState, "scene");
             File.WriteAllText(Path.Combine(DataRoot(), "public-login-idle-check.json"), json.Serialize(new
             {
-                result = slept && restored && scene == "\"login\"" ? "passed" : "failed",
+                result = slept && restored && scene == "login" ? "passed" : "failed",
                 slept, restored, scene, sleepAfterMs, restoreMs = watch.ElapsedMilliseconds
             }), Encoding.UTF8);
         }

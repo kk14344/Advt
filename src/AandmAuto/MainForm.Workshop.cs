@@ -26,7 +26,7 @@ namespace AandmAuto
 				AddLog("已停止工坊任务。", YellowColor);
 				return;
 			}
-			if (!CanStartTask()) return;
+			if (!CanStartCreatorTask()) return;
 			await StartWorkshopAsync("both");
 		}
 
@@ -44,8 +44,7 @@ namespace AandmAuto
 			{
 				if (lastRunning || startRequested) await StopAutomationAsync();
 				if (generation != taskGeneration) return;
-				string code = "__MWA:start_workshop('" + workshopMode + "'); return true";
-				if (!await InitializeTaskAsync(code)) return;
+if (!await InitializeCreatorTaskAsync("start_workshop", new { mode = workshopMode })) return;
 				await TryWorkshopStepAsync();
 			}
 			catch (Exception ex)
@@ -66,7 +65,7 @@ namespace AandmAuto
 			int generation = taskGeneration;
 			try
 			{
-				string resultJson = await ExecuteLuaAsync("return __MWA:workshop_step()");
+				string resultJson = await InvokeCreatorRawAsync("workshop_step", null);
 				if (generation != taskGeneration) return;
 				if (string.IsNullOrEmpty(resultJson) || resultJson == "null")
 				{
@@ -157,7 +156,7 @@ namespace AandmAuto
 				AddLog("已停止工会首领任务。", YellowColor);
 				return;
 			}
-			if (!CanStartTask()) return;
+			if (!CanStartCreatorTask()) return;
 			await StartGuildAsync(GetNumberOption("guildBossCount", 3));
 		}
 
@@ -170,7 +169,7 @@ namespace AandmAuto
 			{
 				if (lastRunning || startRequested) await StopAutomationAsync();
 				if (generation != taskGeneration) return;
-				if (!await InitializeTaskAsync("__MWA:start_guild_boss(" + count + "); return true")) return;
+if (!await InitializeCreatorTaskAsync("start_guild_boss", new { count = count })) return;
 				await TryGuildStepAsync();
 			}
 			catch (Exception ex)
@@ -191,7 +190,7 @@ namespace AandmAuto
 			int generation = taskGeneration;
 			try
 			{
-				string resultJson = await ExecuteLuaAsync("return __MWA:guild_boss_step()");
+				string resultJson = await InvokeCreatorRawAsync("guild_boss_step", null);
 				if (generation != taskGeneration) return;
 				if (string.IsNullOrEmpty(resultJson) || resultJson == "null")
 				{

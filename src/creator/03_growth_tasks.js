@@ -1,0 +1,223 @@
+(function () {
+  'use strict';
+  var C = window.__MWA_CREATOR = window.__MWA_CREATOR || {};
+  var R = C.taskRuntime;
+  if (!R) throw new Error('Creator task runtime must load before growth runners');
+  var rpc = R.rpc, assert = R.assert;
+  async function runeSnapshot(st) {
+    var r = await rpc(st, 'query_rune_loadouts', {});
+    assert(Array.isArray(r.rune_list) && Array.isArray(r.rune_temporary_list) && Array.isArray(r.rune_loadouts) && r.rune_loadouts.length === 3 && Number.isInteger(r.loadout_index) && r.loadout_index >= 1 && r.loadout_index <= 3, '符文配装快照不完整，停止消耗材料');
+    var pages = new Set(), ids = new Set();
+    r.rune_loadouts.forEach(function (page) { assert(Number.isInteger(page.index) && page.index >= 1 && page.index <= 3 && !pages.has(page.index) && Array.isArray(page.slots) && page.slots.length === 5, '符文配装页无效'); pages.add(page.index); });
+    r.rune_list.concat(r.rune_temporary_list).forEach(function (item) { assert(Number.isSafeInteger(item.rune_id) && item.rune_id > 0 && !ids.has(item.rune_id) && Number.isSafeInteger(item.exp) && item.exp >= 0 && Number.isInteger(item.level) && item.level >= 1, '符文身份或经验无效'); ids.add(item.rune_id); });
+    return r;
+  }
+  function protectedRune(info, r) {
+    if (r.locked !== false || !Array.isArray(r.equipped_loadouts)) return true;
+    return r.equip_pos > 0 || r.equipped_loadouts.length > 0 || info.rune_loadouts.some(function (page) { return !Array.isArray(page.slots) || page.slots.some(function (id) { return String(id) === String(r.rune_id); }); });
+  }
+  function currentIds(info) {
+    var page = info.rune_loadouts.find(function (p) { return p.index === info.loadout_index; });
+    assert(page && Array.isArray(page.slots) && page.slots.length === 5, '当前符文配装缺失');
+    return page.slots.map(String);
+  }
+  function template(item) { return R.rows('rune').find(function (row) { return Number(row.ID) === Number(item.template_id); }); }
+  async function runRune(st, p) {
+    var manual = p.manual_target === true || p.manualTarget === true || p.chooseTarget === true, continuous = p.continuous === true;
+    var drawing = p.upgradeOnly !== true, batches = 0;
+    st.target = p.rune_id === undefined ? p.target : p.rune_id;
+    for (var cycle = 0; cycle < 1000; cycle++) {
+      var info = await runeSnapshot(st), rules = R.rule('RuneRules', ['rune', 'rune_draw', 'rune_bag_buy', 'rune_exp']);
+      // Receiving with auto-compose would permit the server to choose protected
+      // material. Always move temporary runes without automatic composition.
+      if (info.rune_temporary_list.length && rules && info.rune_list.length < rules.capacity()) {
+        if (!rules) R.skip('符文容量规则未加载');
+        var temporaryBefore = info.rune_temporary_list.map(function (r) { return r.rune_id; });
+        await R.plan(st, rules.receive(false));
+        var received = await runeSnapshot(st);
+        assert(temporaryBefore.some(function (id) { return received.rune_list.some(function (r) { return r.rune_id === id; }); }), '符文收取未产生进度'); continue;
+      }
+      if (drawing && !info.rune_temporary_list.length) {
+        if (!rules) { R.note(st, '符文抽取规则未加载，仅处理已有强化材料'); drawing = false; }
+        else {
+          await rpc(st, 'query_resource_list', {});
+          var cost = rules.drawCost(), crystals = R.resource(54);
+          assert(Number.isSafeInteger(cost) && cost > 0 && Number.isSafeInteger(crystals) && crystals >= 0, '符文水晶或价格无效');
+          if (crystals >= cost && (continuous || batches === 0)) {
+            var beforeCrystal = crystals;
+            await R.plan(st, rules.draw(crystals >= cost * 10, false)); batches++;
+            await rpc(st, 'query_resource_list', {});
+            assert(R.resource(54) < beforeCrystal, '符文抽取水晶未同步');
+            if (!continuous) drawing = false;
+            continue;
+          }
+          drawing = false;
+        }
+      }
+      var ids = currentIds(info), targets = info.rune_list.filter(function (r) {
+        var conf = template(r); return ids.indexOf(String(r.rune_id)) >= 0 && conf && Number(r.level) < Number(conf.level_limit);
+      }).sort(function (a, b) { return a.level - b.level || String(a.rune_id).localeCompare(String(b.rune_id)); });
+      var feeds = info.rune_list.filter(function (r) {
+        var conf = template(r); return !protectedRune(info, r) && conf && Number(conf.out_exp) + Number(r.exp) > 0 && ((C.cfg || {}).runeUseFlashGold !== false || Number(conf.quality) < 6);
+      }).sort(function (a, b) { var x = template(a), y = template(b); return Number(y.type === 1) - Number(x.type === 1) || Number(x.quality) - Number(y.quality) || Number(x.out_exp) + Number(a.exp) - Number(y.out_exp) - Number(b.exp); });
+      if (!targets.length || !feeds.length) { if (info.rune_temporary_list.length) R.note(st, '符文背包已满且没有可安全消耗的材料'); return; }
+      if (manual && st.target === undefined) {
+        st.runeTargets = targets.map(function (r) { var c = template(r); return { id: String(r.rune_id), slot: ids.indexOf(String(r.rune_id)) + 1, name: c.name || String(r.template_id), level: r.level, max: Number(c.level_limit) }; });
+        st.message = '等待选择强化目标';
+        st.choosingRune = true;
+        while (st.target === undefined) await R.wait(st, '等待选择强化目标', 0.15);
+        st.choosingRune = false;
+        R.alive(st); st.runeTargets = undefined;
+        continue; // Re-read lock/loadout changes made while the chooser was open.
+      }
+      if (st.target === 'skip') return;
+      var target = st.target === undefined ? targets[0] : targets.find(function (r) { return String(r.rune_id) === String(st.target); });
+      if (!target) { R.note(st, '选定符文已满级或不在当前配装'); return; }
+      var selected = feeds.slice(0, 10).filter(function (r) { return String(r.rune_id) !== String(target.rune_id); }).map(function (r) { return r.rune_id; });
+      if (!selected.length) return;
+      if (rules) await R.plan(st, rules.upgrade(target.rune_id, selected));
+      else {
+        var r = await rpc(st, 'upgrade_rune', { rune_id: target.rune_id, exp_rune_id_list: selected });
+        assert(r.rune_info && String(r.rune_info.rune_id) === String(target.rune_id) && Array.isArray(r.exp_rune_id_list) && r.exp_rune_id_list.length === selected.length && selected.every(function (id) { return r.exp_rune_id_list.indexOf(id) >= 0; }), '符文强化回包目标不一致');
+      }
+      var next = await runeSnapshot(st), upgraded = next.rune_list.find(function (r) { return String(r.rune_id) === String(target.rune_id); });
+      assert(upgraded && (upgraded.level > target.level || upgraded.exp > target.exp) && selected.every(function (id) { return !next.rune_list.some(function (r) { return String(r.rune_id) === String(id); }); }), '符文强化结果未同步');
+      if (!continuous && p.upgradeOnly !== true) return;
+    }
+    R.note(st, '符文强化达到单轮上限');
+  }
+  C.ops.choose_rune_target = function (p) {
+    var st = C.activeTask, id = typeof p === 'string' ? p : p && (p.id === undefined ? p.rune_id : p.id);
+    if (!st || ['rune', 'daily'].indexOf(st.kind) < 0 || st.status !== 'running' || st.cancelled || !st.choosingRune) return false;
+    try { R.alive(st); } catch (_) { return false; }
+    if (id !== '' && !st.runeTargets.some(function (r) { return r.id === String(id); })) return false;
+    st.target = id === '' ? 'skip' : String(id); return true;
+  };
+  async function runDestiny(st) {
+    var owned = await rpc(st, 'query_destiny_weapon', {});
+    assert(Array.isArray(owned.weapon_ids), '宿命武器归属快照缺失');
+    var previous = '';
+    for (var i = 0; i < 1000; i++) {
+      var info = await rpc(st, 'query_weapon_star_info', {}); await rpc(st, 'query_resource_list', {});
+      assert(typeof info.weapon_star_can_upgrade === 'boolean' && Array.isArray(info.weapon_star_info_list) && info.weapon_star_info_list.length === 12 && new Set(info.weapon_star_info_list.map(function (v) { return v.weapon_id; })).size === 12, '宿命武器快照不完整');
+      if (!info.weapon_star_can_upgrade) { R.note(st, '宿命升星未解锁'); return; }
+      var choices = info.weapon_star_info_list.map(function (r) {
+        var conf = R.rows('weapon_star_upgrade').find(function (c) { return Number(c.weapon_id) === Number(r.weapon_id) && Number(c.level) === Number(r.star_level); });
+        var expected = Infinity;
+        if (conf && Number(conf.suc_min_exp) > 0 && Number(conf.get_exp) > 0) {
+          var crit = Math.max(0, Math.min(1, Number(conf.crit_probability || 0) / 10000));
+          expected = Math.max(1, Number(conf.suc_min_exp) - r.exp) * Number(conf.cost_num) / (Number(conf.get_exp) * (1 - crit) + Math.max(Number(conf.get_exp), Number(conf.crit_get_exp || conf.get_exp)) * crit);
+        }
+        return { info: r, conf: conf, expected: expected };
+      }).filter(function (v) { return owned.weapon_ids.indexOf(v.info.weapon_id) >= 0 && v.conf && Number.isFinite(v.expected) && v.info.star_level < 12 && Number(v.conf.cost_id) === 92 && Number(v.conf.cost_num) > 0 && R.resource(92) >= Number(v.conf.cost_num); });
+      choices.sort(function (a, b) { return a.expected - b.expected || a.info.star_level - b.info.star_level || a.info.weapon_id - b.info.weapon_id; });
+      if (!choices.length) return;
+      var choice = choices[0].info, signature = JSON.stringify([info.weapon_star_info_list, R.resource(92)]);
+      assert(signature !== previous, '宿命升星未产生进度，已停止'); previous = signature;
+      var ctx = st.context, destiny = ctx && (ctx.destiny || ctx.rules && ctx.rules.destiny), r;
+      if (destiny && ctx.controller && typeof ctx.controller.destiny === 'function') {
+        var quote = destiny.quote(R.port(), 'star', choice.weapon_id, undefined, true);
+        assert(!quote.error, quote.error);
+        r = await R.controllerAction(st, function () { ctx.controller.destiny(quote, destiny); }, 'destinyOutcome');
+        // The native controller already verifies old-star ACK versus new-star
+        // snapshot, resources and reward receipts for its quote.
+        assert(r.weapon_id === undefined || r.weapon_id === choice.weapon_id, '宿命控制器目标不一致');
+        if (r.weapon_id === undefined) continue;
+      } else r = await rpc(st, 'weapon_star_upgrade', { weapon_id: choice.weapon_id, upgrade_type: 'auto' }, ['weapon_id', 'upgrade_type']);
+      assert(r.star_level === choice.star_level && typeof r.is_upgrade === 'boolean' && typeof r.is_crit === 'boolean' && Number.isSafeInteger(r.exp) && r.exp >= 0, '宿命升星回包无效');
+      var next = await rpc(st, 'query_weapon_star_info', {}), item = next.weapon_star_info_list && next.weapon_star_info_list.find(function (v) { return v.weapon_id === choice.weapon_id; });
+      assert(item && item.star_level === choice.star_level + Number(r.is_upgrade) && item.exp === r.exp, '宿命升星状态未同步');
+      assert(item.star_level > choice.star_level || item.exp > choice.exp, '宿命强化未产生进度，已停止');
+    }
+    R.note(st, '宿命升星达到单轮上限');
+  }
+  async function runPacks(st) {
+    for (var i = 0; i < 1000; i++) {
+      await rpc(st, 'query_resource_list', {});
+      var id = [25, 26, 27].find(function (id) { return R.resource(id) >= 1; }); if (!id) return;
+      var num = Math.min(5, Math.floor(R.resource(id))), before = R.resource(id);
+      await rpc(st, 'use_mining_tool', { resource_id: id, num: num }, ['resource_id', 'num']);
+      await rpc(st, 'query_resource_list', {}); assert(R.resource(id) === before - num, '矿包消耗未同步');
+    }
+    R.note(st, '矿包使用达到单轮上限');
+  }
+  async function runBoss(st, p) {
+    var max = p.count === undefined ? 100 : Math.min(1000, Math.max(0, Math.floor(Number(p.count)))); assert(Number.isFinite(max), '首领挑战次数无效');
+    var unlocked = false;
+    for (var i = 0; i < max;) {
+      var info = await rpc(st, 'query_mining_info', {}); await rpc(st, 'query_resource_list', {});
+      assert(Number.isInteger(info.cave_boss_lv) && info.cave_boss_lv >= 0, '洞窟首领进度缺失');
+      if (!info.cave_boss_lv) {
+        assert(!unlocked, '首领解锁状态未同步');
+        if (!(R.resource(5) >= 150)) return;
+        var u = await rpc(st, 'unlock_cave_boss', {}); assert(Number(u.cave_boss_end_time) > R.now(), '首领解锁状态无效'); unlocked = true; continue;
+      }
+      if (!(info.cave_boss_end_time > R.now()) || !(R.resource(5) >= 2)) return;
+      await rpc(st, 'query_bag_info', {}); if (R.bagSpace() < 5) R.skip('背包不足五格');
+      var r = await rpc(st, 'challenge_cave_boss', {});
+      i++;
+      assert(Number.isInteger(r.cave_boss_lv) && Number.isFinite(r.cave_boss_bp) && r.cave_boss_bp >= 0, '首领战斗结果无效');
+      if (r.cave_boss_bp > 0) { R.note(st, '首领未击败，停止重复挑战'); return; }
+      var next = await rpc(st, 'query_mining_info', {});
+      assert(next.cave_boss_lv !== info.cave_boss_lv || next.cave_boss_end_time !== info.cave_boss_end_time, '洞窟首领击败状态未同步');
+    }
+  }
+  async function nativePush(st, p, rules) {
+    var limit = p.count === undefined ? 100 : Number(p.count);
+    assert(Number.isInteger(limit) && limit >= 1 && limit <= 1000, '推关次数无效');
+    var deadline = Date.now() + 300000;
+    await R.plan(st, rules.query(R.port()));
+    for (var i = 0; i < limit;) {
+      var snapshot = rules.snapshot(R.port()), progress = rules.progress(R.port(), snapshot);
+      var current = snapshot.mazes.find(function (v) { return v.id === snapshot.current; });
+      if (progress.boxes > 0) { await R.plan(st, rules.openBoxes(R.port())); i++; continue; }
+      if (current.finished) {
+        var next = rules.next(snapshot);
+        if (next === undefined) return;
+        await R.plan(st, rules.enter(R.port(), next)); i++; continue;
+      }
+      if (!progress.eventReady) {
+        if (Date.now() >= deadline) { R.note(st, '等待探索或战败冷却，稍后可继续推关'); return; }
+        await R.wait(st, '等待探索时间或战败冷却', 1); continue;
+      }
+      var quote = rules.battleQuote(R.port(), Number(rules.maze(snapshot.current).event_id));
+      if (quote.costs.some(function (cost) { return cost.id !== 1 && cost.count > 0 || !Number.isFinite(cost.balance) || cost.balance < cost.count; })) R.skip('主线资源不足或需要金币以外资源');
+      var result = await R.plan(st, rules.solve(R.port(), st.context.rules)); i++;
+      if (result.result === 'battle_failure' || result.is_winner === false) { R.note(st, '主线战败，已停止本轮推关'); return; }
+    }
+    R.note(st, '主线达到单轮操作上限');
+  }
+  async function runPush(st, p) {
+    var native = st.context && st.context.adventure;
+    if (native && typeof native.progress === 'function') return nativePush(st, p, native);
+    var limit = p.count === undefined ? 100 : Number(p.count), cooldowns = {}, deadline = Date.now() + 300000;
+    assert(Number.isInteger(limit) && limit >= 1 && limit <= 1000, '推关次数无效');
+    for (var i = 0; i < limit; i++) {
+      var info = await rpc(st, 'query_adventure_maze_list', {}); assert(Array.isArray(info.maze_list), '主线关卡快照缺失');
+      var current = info.maze_list.find(function (r) { return r.id === info.cur_maze_id; });
+      if (current && current.box_num > 0) { var box = await rpc(st, 'open_box', {}); assert(box.maze_info && box.maze_info.id === current.id && Number.isInteger(box.open_box_num), '主线宝箱回包不一致'); continue; }
+      var candidates = info.maze_list.filter(function (r) { return !r.event_is_finish; }).sort(function (a, b) { return a.id - b.id; });
+      if (!candidates.length) return;
+      var row = current && !current.event_is_finish ? current : candidates[0], conf = R.rows('adventure_maze').find(function (c) { return Number(c.ID) === row.id; });
+      if (!conf) R.skip('主线关卡配置未加载');
+      var event = R.rows('adventure_event').find(function (c) { return Number(c.ID) === Number(conf.event_id); });
+      if (!event) event = R.rows('event').find(function (c) { return Number(c.ID) === Number(conf.event_id); });
+      if (!event) R.skip('主线事件配置未加载');
+      var bag = R.module('query_bag_info_ret');
+      if (!bag) bag = await rpc(st, 'query_bag_info', {});
+      if (!(Number(bag.max_count) - (bag.item_list || []).length >= 5)) R.skip('背包不足五格');
+      if (info.cur_maze_id !== row.id) { await rpc(st, 'enter_adventure_maze', { maze_id: row.id }, ['maze_id']); continue; }
+      if (Number(row.event_time) < Number(conf.event_time) || (cooldowns[conf.event_id] || 0) > R.now()) { if (Date.now() >= deadline) R.skip('等待探索时间，稍后可继续推关'); i--; await R.wait(st, '等待探索时间或战败冷却', 1); continue; }
+      await rpc(st, 'query_resource_list', {});
+      var ids = String(event.need_resource_id || '').split('|').filter(Boolean).map(Number), nums = String(event.need_num || '').split('|').filter(Boolean).map(Number);
+      if (ids.length !== nums.length || ids.some(function (id, j) { return id !== 1 || !Number.isFinite(nums[j]) || R.resource(id) < nums[j]; })) R.skip('主线资源不足或需要金币以外资源');
+      var r = await rpc(st, 'solve_adventure_event', { event_id: Number(conf.event_id) }, ['event_id'], ['success', 'battle_failure']);
+      if (r.result === 'battle_failure' || r.is_winner === false) { cooldowns[conf.event_id] = R.now() + Number(event.fail_cd || 2); R.note(st, '主线战败，等待冷却后可重新开始'); return; }
+      await rpc(st, 'query_bag_info', {}); await rpc(st, 'query_troop_info', {});
+    }
+    R.note(st, '主线达到单轮操作上限');
+  }
+  R.register('rune', runRune); R.register('destiny', runDestiny); R.register('orepacks', runPacks);
+  R.register('mining_boss', runBoss); R.register('push', runPush);
+  C.growthRunners = { rune: runRune, destiny: runDestiny, orepacks: runPacks, mining_boss: runBoss, push: runPush };
+}());

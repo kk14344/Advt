@@ -32,14 +32,17 @@ namespace AandmAuto
                 window.requestAnimationFrame=function(fn){if(window.TEST_BLOCK_RAF){blocked.push(fn);return ++nextBlocked;}return nativeRaf(fn);};
                 window.releaseBgRaf=function(){window.TEST_BLOCK_RAF=false;var callbacks=blocked;blocked=[];callbacks.forEach(function(fn){nativeRaf(fn);});};
                 var e={running:false,background:false,frameHandle:0,last:0,
-                 requestFrame:function(){if(!this.running||this.frameHandle||this.background||document.hidden)return;var self=this;this.frameHandle=requestAnimationFrame(function(t){self.frameHandle=0;self.frame(t);});},
+                 requestFrame:function(){if(!this.running||this.frameHandle||this.background||document.hidden)return;var self=this;this.frameHandle=requestAnimationFrame(function(t){self.frameHandle=0;if(game._pacer&&game._pacer.onTick)game._pacer.onTick();else game._updateCallback();});},
                  frame:function(t){if(!this.running||this.background||document.hidden)return;if(t-this.last<15){this.requestFrame();return;}this.last=t;bg.frames++;while(bg.replies.length){bg.replies.shift();bg.settled++;bg.pending=false;}this.requestFrame();},
                  setBackground:function(value){this.background=value;if(value){cancelAnimationFrame(this.frameHandle);this.frameHandle=0;}else this.requestFrame();},
                  start:function(){this.running=true;this.requestFrame();},stop:function(){this.running=false;cancelAnimationFrame(this.frameHandle);this.frameHandle=0;}};
+                var game={_paused:false,_pacer:{onTick:null},_updateCallback:function(){e.frame(performance.now());},step:function(){game._updateCallback();}};
+                window.cc={game:game};
+                window.__bgEngine=e;
+                window.__MWA_CREATOR={cfg:{enabled:true},activeTask:{status:'running'}};
                 document.addEventListener('visibilitychange',function(){e.setBackground(document.hidden===true);});
-                window.__AANDM={engine:e,vm:{callGlobal:function(){}}};
-                window.__MWA_APP={ready:function(){return true;},backgroundPulse:function(){},cancelTask:function(){},runLua:function(code){
-                 if(code.indexOf('daily_step')>=0){if(!bg.pending){bg.pending=true;bg.sent++;setTimeout(function(){bg.replies.push(bg.sent);},20);}return {wait:true,message:'后台任务验收 · 已确认'+bg.settled};}return null;}};
+                window.__MWA_APP={ready:function(){return true;},backgroundPulse:function(){},cancelTask:function(){},runCmd:function(op,p){
+                 if(op==='daily_step'){if(!bg.pending){bg.pending=true;bg.sent++;setTimeout(function(){bg.replies.push(bg.sent);},20);}return {wait:true,message:'后台任务验收 · 已确认'+bg.settled};}return null;}};
                 window.bgSnapshot=function(){var g=window.__MWA_BACKGROUND;return {id:bg.id,sent:bg.sent,settled:bg.settled,frames:bg.frames,running:e.running,background:e.background,visible:document.visibilityState,fallback:g?g.fallbackFrames:0,guardErrors:g?g.errors:0};};
                 e.start();</script></body>";
                 webView.CoreWebView2.NavigateToString(page);await Task.Delay(800);
@@ -63,7 +66,7 @@ namespace AandmAuto
                 await webView.CoreWebView2.CallDevToolsProtocolMethodAsync("Page.setWebLifecycleState","{\"state\":\"active\"}");
                 await webView.CoreWebView2.ExecuteScriptAsync("window.releaseBgRaf()");WindowState=FormWindowState.Normal;
                 await Task.Delay(600);var restored=await BackgroundProbeAsync();stableDocument=GetString(restored,"id")==documentId;
-                await webView.CoreWebView2.ExecuteScriptAsync("window.__AANDM.engine.stop()");
+                await webView.CoreWebView2.ExecuteScriptAsync("window.__bgEngine.stop()");
             }
             catch(Exception fault){error=fault.ToString();}
             finally{activeTask=AssistantTaskKind.None;dailyTaskTimer.Stop();pollCycleBusy=false;}

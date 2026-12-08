@@ -492,7 +492,7 @@ namespace AandmAuto
 			{
 				try
 				{
-					string resultJson = await ExecuteLuaAsync("return __MWA:research_branches()");
+					string resultJson = await InvokeCreatorRawAsync("research_branches", null);
 					Dictionary<string, object> data = json.Deserialize<Dictionary<string, object>>(resultJson);
 					if (data != null && data.ContainsKey("list"))
 					{
@@ -1032,6 +1032,8 @@ namespace AandmAuto
 		{
 			AddLog("程序已启动，正在初始化内置 Edge 浏览器…", BlueColor);
 			await InitializeWebViewAsync();
+            if (Environment.GetEnvironmentVariable("AANDM_SMOKE") == "1" && Environment.GetEnvironmentVariable("AANDM_CREATOR_BRIDGE_SMOKE") == "1")
+            { await RunCreatorBridgeSmokeAsync(); return; }
 			if (Environment.GetEnvironmentVariable("AANDM_SMOKE") == "1" && Environment.GetEnvironmentVariable("AANDM_IDLE_SMOKE") == "1")
 			{
 				await RunIdleSmokeAsync();
@@ -1161,12 +1163,12 @@ namespace AandmAuto
                     bool logShown = panelBottomLog.Visible && !panelBottomStats.Visible;
                     SwitchBottomTab("status");
                     collapseControlsWorking = statsShown && logShown && panelBottomStatus.Visible && sidebarLayout.Height <= sidebarScroll.ClientSize.Height;
-                    await ExecuteScriptAsync("window.__smokeReady=window.__MWA_APP.ready;window.__smokeRunLua=window.__MWA_APP.runLua;window.__smokeSteps=0;window.__MWA_APP.ready=function(){return true;};window.__MWA_APP.runLua=function(code){if(code.indexOf('daily_step')>=0){window.__smokeSteps++;return {message:'',wait:false};}return null;};");
+                    await ExecuteScriptAsync("window.__smokeReady=window.__MWA_APP.ready;window.__smokeRunCmd=window.__MWA_APP.runCmd;window.__smokeSteps=0;window.__MWA_APP.ready=function(){return true;};window.__MWA_APP.runCmd=function(code){if(code.indexOf('daily_step')>=0){window.__smokeSteps++;return {message:'',wait:false};}return null;};");
                     activeTask=AssistantTaskKind.Daily;taskNextAt=DateTime.MinValue;dailyTaskTimer.Start();
                     await Task.Delay(1600);
                     dailyTaskTimer.Stop();activeTask=AssistantTaskKind.None;
                     fastDailySteps=int.Parse((await ExecuteScriptAsync("window.__smokeSteps")).Trim('"'));
-                    await ExecuteScriptAsync("window.__MWA_APP.ready=window.__smokeReady;window.__MWA_APP.runLua=window.__smokeRunLua;");
+                    await ExecuteScriptAsync("window.__MWA_APP.ready=window.__smokeReady;window.__MWA_APP.runCmd=window.__smokeRunCmd;");
                     RecordWorkshopBlock(new Dictionary<string,object>{
                         {"workshop_block","工坊雷管不足"},{"workshop_detail","深层L2填 3 格需 18 支，保留 2 支，现有 15 支"}
                     });
@@ -1413,6 +1415,10 @@ namespace AandmAuto
 
 		private void Core_NavigationStarting(object sender, CoreWebView2NavigationStartingEventArgs e)
         {
+#if TEST_PVP_EDITION
+            CancelTestPvpWork();
+            testPvpRequiresReload = false;
+#endif
             ClearWorkshopBlock();
             if (IsTaskRunning(AssistantTaskKind.Daily) && dailyEncounterPhase && !string.IsNullOrEmpty(dailyEncounterRole))
             {
@@ -1543,6 +1549,10 @@ namespace AandmAuto
 
 		private void Core_ProcessFailed(object sender, CoreWebView2ProcessFailedEventArgs e)
         {
+#if TEST_PVP_EDITION
+            CancelTestPvpWork();
+            testPvpRequiresReload = true;
+#endif
             bool wasMining = startRequested || lastRunning;
             ResetAllTaskStates();
             startRequested=lastRunning=false;RefreshTaskControls();
@@ -1802,6 +1812,19 @@ namespace AandmAuto
                 SetStatusUi(taskStatus, taskColor, lastTaskMessage);
                 SetBadge(badge,GreenColor);
             }
+#if TEST_PVP_EDITION
+            if (testPvpBusy)
+            {
+                bool stopping = testPvpCancel != null && testPvpCancel.IsCancellationRequested;
+                SetStatusUi(testPvpWorkTitle, stopping ? YellowColor : BlueColor, stopping ? "停止请求已提交，等待在途操作结束" : "正在执行 PvP 专项任务…");
+                SetBadge(stopping ? "停止中" : "PvP 任务", stopping ? YellowColor : BlueColor);
+            }
+            else if (testPvpRequiresReload)
+            {
+                SetStatusUi("操作结果待核对", YellowColor, "请重新加载游戏后再开始任务");
+                SetBadge("需重载", YellowColor);
+            }
+#endif
             ShowWorkshopBlock();
             int week = GetInt(snapshot,"guideWeek");
             if (lblVoidHint != null && week>=1 && week<=7) lblVoidHint.Text = "今日 · " + new[]{"周一","周二","周三","周四","周五","周六","周日"}[week-1] + "攻略";
@@ -1860,13 +1883,14 @@ namespace AandmAuto
 		private void UpdateStats(Dictionary<string, object> stats, bool useCached = false)
 		{
 			string[] array = new string[6] { "digs", "golems", "bosses", "wins", "losses", "chests" };
+			string[] singular = new string[6] { "dig", "golem", "boss", "win", "lose", "chest" };
 			string[] array2 = new string[6] { "挖矿", "魔像", "BOSS", "胜利", "失败", "宝箱" };
 			for (int i = 0; i < array.Length; i++)
 			{
 				int num;
 				if (stats != null)
 				{
-					num = GetInt(stats, array[i]);
+					num = stats.ContainsKey(array[i]) ? GetInt(stats, array[i]) : GetInt(stats, singular[i]);
 					cachedStats[array[i]] = num;
 				}
 				else if (useCached)
@@ -1936,7 +1960,8 @@ namespace AandmAuto
                 taskBusy=true;
                 try{
                     if(!escortFollowupRunning&&coreReady){
-                        string raw=await ExecuteLuaAsync("local report=__MWA:daily_report(true); __MWA:cancel_task(); return report");
+                        string raw=await InvokeCreatorRawAsync("daily_report", new { stopped = true });
+                        await ExecuteScriptAsync("window.__MWA_APP && window.__MWA_APP.cancelTask()");
                         if(generation==taskGeneration&&raw!="null")RecordDailyReview(json.DeserializeObject(raw),dailyRetryRunning);
                     }
                 }catch(Exception ex){AddLog("日常结果暂未保存 · "+ex.Message,YellowColor);}
@@ -1948,7 +1973,7 @@ namespace AandmAuto
 
         private async Task StartDailyAsync(bool escortFollowup,string replay=null,bool scheduledCheckin=false,bool refineFollowup=false)
         {
-            if (!CanStartTask()) return;
+            if (!CanStartCreatorTask()) return;
             ClearWorkshopBlock();
             checkinDaily=scheduledCheckin;
             refineDaily=refineFollowup;
@@ -1962,13 +1987,13 @@ namespace AandmAuto
                 if(lastRunning || startRequested) await StopAutomationAsync();
                 if(generation!=taskGeneration) return;
                 if(replay!=null){
-                    string accepted=await ExecuteLuaAsync("return "+replay);
+                    var retry = json.Deserialize<Dictionary<string,object>>(replay);
+                    string accepted=await InvokeCreatorRawAsync("start_daily_unfinished", retry);
                     if(generation!=taskGeneration)return;
                     taskInitializing=false;
                     if(accepted!="true"){AddLog("请进入当日结果对应的账号后补办。",YellowColor);StopDaily();return;}
-                }else if (!await InitializeTaskAsync(escortFollowup ? "__MWA:start_escort_followup(); return true" :
-                    refineFollowup ? "__MWA:start_daily(true,false,true); return true" :
-                    scheduledCheckin ? "__MWA:start_daily(true,true); return true" : "__MWA:start_daily(true); return true")) return;
+                }else if (!await InitializeCreatorTaskAsync(escortFollowup ? "start_escort_followup" : "start_daily",
+                    new { automatic = true, checkinOnly = scheduledCheckin, refineOnly = refineFollowup })) return;
                 if (!escortFollowup && !refineFollowup)
                 {
                     taskInitializing = true;
@@ -2008,7 +2033,7 @@ namespace AandmAuto
                     }
                     await SyncEncounterClearDaysAsync();
                     if (generation != taskGeneration) return;
-                    string resumed = await ExecuteLuaAsync("return __MWA:start_daily_encounter_resume(" + LuaStringLiteral(dailyEncounterRole) + ")");
+                    string resumed = await InvokeCreatorRawAsync("start_daily_encounter_resume", new { role = dailyEncounterRole });
                     if (generation != taskGeneration) return;
                     if (resumed != "true")
                     {
@@ -2017,9 +2042,7 @@ namespace AandmAuto
                     }
                     resumeEncounterOnPage = false;
                 }
-				string resultJson = await ExecuteLuaAsync(escortFollowupRunning
-                    ? "return __MWA:harvest_result(__MWA:escort_followup_step())"
-                    : "return __MWA:harvest_result(__MWA:daily_step())");
+				string resultJson = await InvokeCreatorRawAsync(escortFollowupRunning ? "escort_followup_step" : "daily_step", null);
 				if (generation != taskGeneration) return;
                 if (string.IsNullOrEmpty(resultJson) || resultJson == "null")
 				{
@@ -2051,7 +2074,9 @@ namespace AandmAuto
                 RecordHarvestUpdates(result);
                 RecordGuildBossDone(result);
                 RecordEncounterClearDone(result);
-                if(GetBool(result,"refineTap"))await SendRefineTapAsync(result,generation);
+                // Creator's RecycleRules owns completion; no synthetic canvas taps are required.
+                if(GetBool(result,"refineTap") && GetString(result,"refineInput") != "creator")
+                    throw new NotSupportedException("当前 Creator 后端未提供此炼化输入方式，请重新加载游戏后重试");
                 await HandleRuneChoiceAsync(result,generation);
                 if(generation!=taskGeneration)return;
 				if (GetBool(result, "done"))
@@ -2118,7 +2143,7 @@ namespace AandmAuto
 
         private async Task StartMineAsync(bool followup)
         {
-			if (!CanStartTask("已有其他自动任务在运行，请稍候。")) return;
+			if (!CanStartCreatorTask("已有其他自动任务在运行，请稍候。")) return;
             mineFollowupRunning=followup;
             int generation=BeginTask(AssistantTaskKind.Mine);
 			AddLog("开始一键矿山采集：成熟领奖后核对库存、升级研究，再按新材料缺口选择矿层", BlueColor);
@@ -2126,7 +2151,7 @@ namespace AandmAuto
             {
                 if(lastRunning || startRequested) await StopAutomationAsync();
                 if(generation!=taskGeneration) return;
-				if (!await InitializeTaskAsync(followup ? "__MWA:start_mine_collect(nil,true); return true" : "__MWA:start_mine_collect(); return true")) return;
+if (!await InitializeCreatorTaskAsync("start_mine_collect", new { followup = followup })) return;
 				await TryMineStepAsync();
 			}
 			catch (Exception ex)
@@ -2147,7 +2172,7 @@ namespace AandmAuto
 			int generation = taskGeneration;
 			try
 			{
-				string resultJson = await ExecuteLuaAsync("return __MWA:harvest_result(__MWA:mine_step())");
+				string resultJson = await InvokeCreatorRawAsync("mine_step", null);
 				if (generation != taskGeneration) return;
 				if (string.IsNullOrEmpty(resultJson) || resultJson == "null")
 				{
@@ -2207,7 +2232,7 @@ namespace AandmAuto
 				AddLog("已停止自动竞技场。", YellowColor);
 				return;
 			}
-			if (!CanStartTask("已有其他自动任务在运行，请稍候。")) return;
+			if (!CanStartCreatorTask("已有其他自动任务在运行，请稍候。")) return;
 			int generation = BeginTask(AssistantTaskKind.Arena);
 			arenaTarget = numArenaCount != null
 				? Math.Max(1, Math.Min(99, (int)numArenaCount.Value))
@@ -2217,7 +2242,7 @@ namespace AandmAuto
             {
                 if(lastRunning || startRequested) await StopAutomationAsync();
                 if(generation!=taskGeneration) return;
-                if (!await InitializeTaskAsync("__MWA:start_arena(" + arenaTarget + "); return true")) return;
+if (!await InitializeCreatorTaskAsync("start_arena", new { count = arenaTarget })) return;
 				await TryArenaStepAsync();
 			}
 			catch (Exception ex)
@@ -2241,7 +2266,7 @@ namespace AandmAuto
 				
 				try
 				{
-					string resultJson = await ExecuteLuaAsync("return __MWA:arena_step()");
+					string resultJson = await InvokeCreatorRawAsync("arena_step", null);
 					if (generation != taskGeneration) return;
                 if (string.IsNullOrEmpty(resultJson) || resultJson == "null")
 					{
@@ -2295,14 +2320,14 @@ AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") 
 				AddLog("已停止自动虚空裂隙。", YellowColor);
 				return;
 			}
-			if (!CanStartTask("已有其他自动任务在运行，请稍候。")) return;
+			if (!CanStartCreatorTask("已有其他自动任务在运行，请稍候。")) return;
 			int generation = BeginTask(AssistantTaskKind.Void);
 			AddLog("开始虚空：整轮评估（含符文与出战次数），不足则逐次血钻招募，延后倒数第二关领奖并核验末关重打。", BlueColor);
             try
             {
                 if(lastRunning || startRequested) await StopAutomationAsync();
                 if(generation!=taskGeneration) return;
-                if (!await InitializeTaskAsync("__MWA:start_void(); return true")) return;
+if (!await InitializeCreatorTaskAsync("start_void", null)) return;
 				await TryVoidStepAsync();
 			}
 			catch (Exception ex)
@@ -2326,7 +2351,7 @@ AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") 
 				
 				try
 				{
-					string resultJson = await ExecuteLuaAsync("return __MWA:void_step()");
+					string resultJson = await InvokeCreatorRawAsync("void_step", null);
 					if (generation != taskGeneration) return;
                 if (string.IsNullOrEmpty(resultJson) || resultJson == "null")
 					{
@@ -2379,6 +2404,10 @@ AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") 
                 BtnDaily_Click(sender, e);
                 return;
             }
+#if TEST_PVP_EDITION
+            if(testPvpRequiresReload){AddLog("上次游戏操作尚未确认结束，请重新加载游戏后重试。",YellowColor);return;}
+            if(testPvpBusy){AddLog("请先停止当前 PvP 任务。",YellowColor);return;}
+#endif
             if (HasActiveTask) { AddLog("请先停止当前任务，再启动挖矿。",YellowColor); return; }
 			if (startRequested)
 			{
@@ -2697,22 +2726,8 @@ AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") 
 		private async Task SyncGuildBossDailyAsync()
 		{
 			if (!coreReady || IsDisposed || guildBossDoneDays.Count == 0) return;
-			var sb = new StringBuilder();
-			sb.Append("return __MWA:set_guild_boss_done_days({");
-			bool first = true;
-			foreach (KeyValuePair<string, int> pair in guildBossDoneDays)
-			{
-				if (string.IsNullOrEmpty(pair.Key)) continue;
-				if (!first) sb.Append(',');
-				first = false;
-				sb.Append('[');
-				sb.Append(LuaStringLiteral(pair.Key));
-				sb.Append("]=");
-				sb.Append(pair.Value);
-			}
-			sb.Append("})");
-			try { await ExecuteLuaAsync(sb.ToString()); }
-			catch { }
+            try { await InvokeCreatorRawAsync("set_guild_boss_done_days", new { days = guildBossDoneDays }); }
+            catch { }
 		}
 
 		private void ApplyMute()
@@ -2756,12 +2771,6 @@ AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") 
 		private async Task<string> ExecuteScriptAsync(string script)
 		{
 			return await ExecuteScriptWithTimeoutAsync(script, ScriptTimeoutMs);
-		}
-
-		private async Task<string> ExecuteLuaAsync(string lua)
-		{
-			string expression = "window.__MWA_APP && window.__MWA_APP.ready() ? window.__MWA_APP.runLua(" + json.Serialize(lua) + ") : null";
-			return await ExecuteScriptAsync(expression);
 		}
 
 		// ------------------------------------------------------------
@@ -2817,12 +2826,12 @@ AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") 
 					if (storedDay != today)
 					{
 						// 跨游戏日：整体清零（昨天的会话消耗不再计入今天）。
-						await ExecuteLuaAsync("__MWA:spend_reset_day()");
+						await InvokeCreatorRawAsync("spend_reset_day", null);
 					}
 					else
 					{
 						// 回推新基数：Lua 侧按差值扣减会话增量，避免丢失间隙消费。
-						await ExecuteLuaAsync("__MWA:spend_reset_session(" + newBase + ")");
+						await InvokeCreatorRawAsync("spend_reset_session", new { value = newBase });
 					}
 				}
 				if (generation != pageGeneration) return;
@@ -2847,7 +2856,7 @@ AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") 
 
 		private async Task<int> WriteAuditTailAsync(int sinceSeq, int generation)
 		{
-			string raw = await ExecuteLuaAsync("return __MWA:audit_tail(" + sinceSeq + ")");
+			string raw = await InvokeCreatorRawAsync("audit_tail", new { since = sinceSeq, limit = 500 });
 			if (generation != pageGeneration || string.IsNullOrEmpty(raw) || raw == "null" || raw == "[]")
 			{
 				return sinceSeq;
@@ -2886,13 +2895,23 @@ AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") 
 
 		private async Task RunCompatCheckAsync()
 		{
-			string raw = await ExecuteLuaAsync("return __MWA:compat_report()");
+			string raw = await InvokeCreatorRawAsync("compat_report", null);
 			if (string.IsNullOrEmpty(raw) || raw == "null")
 			{
 				return;
 			}
 			var report = json.Deserialize<Dictionary<string, object>>(raw);
 			if (report == null) return;
+            if (!report.ContainsKey("status"))
+            {
+                string problem = GetString(report,"lastError");
+                bool compatible = GetString(report,"backend") == "creator-3.8.8" && GetBool(report,"ready") && problem.Length == 0;
+                report["status"] = compatible ? "ok" : "warning";
+                report["total"] = 3;
+                report["failures"] = compatible ? new object[0] : new object[] {
+                    new Dictionary<string,object>{{"name","Creator 后端"},{"reason",problem.Length == 0 ? "客户端尚未就绪或后端标记不匹配" : problem}}
+                };
+            }
 			string status = GetString(report, "status");
 			if (status == lastCompatStatus) return;
 			bool previouslyOk = lastCompatStatus == "ok";
@@ -2975,12 +2994,13 @@ AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") 
 			autoLoginBusy = true;
 			try
 			{
-				string stateJson = await ExecuteLuaAsync("local l=require(\"logic.login\") local sm=require(\"scene.scene_manager\") local d=l.account_delegate local sc=cc.Director:getInstance():getRunningScene() local ui=sc and sc.ui_root local btn=ui and ui.login_btn local button_ready=false if ui and ui.root_node and ui.root_node:isVisible() and ui.bottom_node and ui.bottom_node:isVisible() and btn and btn:isVisible() then button_ready=true end if button_ready and type(btn.getOpacity)==\"function\" and btn:getOpacity() < 250 then button_ready=false end return {ready=true,scene=sm:GetCurrentSceneName(),user_login=l.is_user_login and true or false,server_count=#(l.server_list or {}),server_id=l.server_id or 0,has_openid=type(l.openid)==\"string\" and #l.openid>0,login_ready=(type(d)==\"table\" and type(l.SignIn)==\"function\") and true or false,login_button_ready=button_ready,authorizing=(d and d.is_authorizing) and true or false}");
+                string stateJson = await InvokeCreatorRawAsync("login_state", null);
 				if (string.IsNullOrEmpty(stateJson) || stateJson == "null")
 				{
 					return;
 				}
 				Dictionary<string, object> state = json.Deserialize<Dictionary<string, object>>(stateJson);
+                state = NormalizeCreatorLoginState(state);
 				if (state == null || !GetBool(state, "ready"))
 				{
 					return;
@@ -3073,11 +3093,9 @@ AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") 
 				{
 					if (autoLoginStage != 2)
 					{
-						string enterLua = "local l=require(\"logic.login\"); return l:UserLogin(" + serverId + ")";
-						autoLoginStage = 2;
-						autoLoginUserLoginAt = DateTime.Now;
-						autoLoginAttemptAt = DateTime.Now;
-						await ExecuteLuaAsync(enterLua);
+						await InvokeCreatorRawAsync("enter_server", new { serverId = serverId });
+                        autoLoginStage = 2;
+                        autoLoginUserLoginAt = autoLoginAttemptAt = DateTime.Now;
 						AddLog("账号验证成功，正在进入游戏…", BlueColor);
 					}
 					else if ((DateTime.Now - autoLoginUserLoginAt).TotalSeconds > 120.0)
@@ -3093,8 +3111,7 @@ AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") 
 						ScheduleAutoLoginRetry("自动登录未成功，30 秒后重试。");
 						return;
 					}
-					string signInLua = "local l=require(\"logic.login\"); l:SignIn(" + json.Serialize(accountUsername) + "," + json.Serialize(accountPassword) + "); return true";
-					await ExecuteLuaAsync(signInLua);
+					await InvokeCreatorRawAsync("sign_in", new { username = accountUsername, password = accountPassword });
 					autoLoginStage = 1;
 					autoLoginForceSignIn = false;
 					autoLoginAttemptAt = DateTime.Now;
@@ -3840,6 +3857,9 @@ AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") 
 
 		private void OnFormClosing(object sender, FormClosingEventArgs e)
         {
+#if TEST_PVP_EDITION
+            CancelTestPvpWork();
+#endif
             try { DisposeTaskCommands(); } catch { }
             try { if(MultiAccountForm.Current!=null)MultiAccountForm.Current.DetachAllImmediate(); } catch { }
             try { ResetAllTaskStates(); coreReady=false; } catch { }

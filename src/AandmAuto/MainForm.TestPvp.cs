@@ -22,6 +22,8 @@ namespace AandmAuto
 
 		private bool testPvpShowLegacy;
 		private bool testPvpBusy;
+        private bool testPvpRequiresReload;
+        private string testPvpWorkTitle = "";
 		private CancellationTokenSource testPvpCancel;
 		private Dictionary<string, object> loadedFormation;
 		private string loadedFormationSource = "";
@@ -554,6 +556,13 @@ namespace AandmAuto
 			return b;
 		}
 
+		private GameButton CreateTalentSnapshotBtn(string label = "读取天赋")
+		{
+			var b = new GameButton { Text = label, Dock = DockStyle.Fill, Skin = GameButtonSkin.Violet, StretchWide = true, Font = UiTheme.GameFont(7.8f, FontStyle.Bold), Margin = new Padding(2, 1, 2, 1) };
+			b.Click += async delegate { await ReadCurrentFormationTalentsAsync(); };
+			return b;
+		}
+
 		private GameButton CreateStopBtn(string label = "停止任务")
 		{
 			btnPvpStop = new GameButton
@@ -642,11 +651,13 @@ namespace AandmAuto
 			ug.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 			ug.Controls.Add(new SmoothLabel { Text = "次要辅助：测试服养成 / 快照导出 / 任务控制", Dock = DockStyle.Fill, ForeColor = MutedColor, Font = UiTheme.UiFont(7.6f, FontStyle.Regular), TextAlign = ContentAlignment.MiddleLeft }, 0, 0);
 			ug.Controls.Add(BuildGrowthRow(), 0, 1);
-			var snapRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, BackColor = Color.Transparent, Margin = new Padding(0, 3, 0, 0) };
-			snapRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 66f));
-			snapRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 34f));
-			snapRow.Controls.Add(CreateSnapshotBtn("导出当前阵型为一图流 PNG"), 0, 0);
-			snapRow.Controls.Add(CreateStopBtn("停止任务"), 1, 0);
+			var snapRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, BackColor = Color.Transparent, Margin = new Padding(0, 3, 0, 0) };
+			snapRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 48f));
+			snapRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 28f));
+			snapRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 24f));
+			snapRow.Controls.Add(CreateSnapshotBtn("导出一图流"), 0, 0);
+			snapRow.Controls.Add(CreateTalentSnapshotBtn("读天赋"), 1, 0);
+			snapRow.Controls.Add(CreateStopBtn("停止任务"), 2, 0);
 			ug.Controls.Add(snapRow, 0, 2);
 			utilBox.Controls.Add(ug);
 
@@ -710,10 +721,11 @@ namespace AandmAuto
 
 			// A-Tier 1: 3-Button Core PvP Action Ribbon (Friend Battle + 10-Core Opt + Snapshot)
 			var actionRibbon = new CardPanel { Dock = DockStyle.Fill, Margin = new Padding(0, 1, 0, 5), Padding = new Padding(8, 6, 8, 6) };
-			var aRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, BackColor = Color.Transparent };
-			aRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 44f));
-			aRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 32f));
-			aRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 24f));
+			var aRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 4, RowCount = 1, BackColor = Color.Transparent };
+			aRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 38f));
+			aRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 26f));
+			aRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 20f));
+			aRow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 16f));
 			aRow.Controls.Add(CreateBattleBtn("好友切磋"), 0, 0);
 			var btnOpt = CreateOptimizeBtn("10核寻优");
 			btnOpt.Margin = new Padding(3, 1, 3, 1);
@@ -721,6 +733,7 @@ namespace AandmAuto
 			var btnSnap = CreateSnapshotBtn("导出一图流");
 			btnSnap.Margin = new Padding(3, 1, 0, 1);
 			aRow.Controls.Add(btnSnap, 2, 0);
+			aRow.Controls.Add(CreateTalentSnapshotBtn("天赋"), 3, 0);
 			actionRibbon.Controls.Add(aRow);
 
 			// A-Tier 2: Lossless Runes
@@ -854,6 +867,7 @@ namespace AandmAuto
 			tg.RowStyles.Add(new RowStyle(SizeType.Absolute, 26f));
 			tg.RowStyles.Add(new RowStyle(SizeType.Absolute, 114f));
 			tg.RowStyles.Add(new RowStyle(SizeType.Absolute, 54f));
+			tg.RowStyles.Add(new RowStyle(SizeType.Absolute, 42f));
 			tg.RowStyles.Add(new RowStyle(SizeType.Percent, 100f));
 
 			tg.Controls.Add(new GameHeader { Title = "测试服佣兵养成 & 扩展工具", Hint = "支持 200x 补货", Dock = DockStyle.Fill }, 0, 0);
@@ -881,10 +895,13 @@ namespace AandmAuto
 			var btnBigSnap = CreateSnapshotBtn("导出当前阵型为一图流 PNG（含可复用元数据）");
 			btnBigSnap.Margin = new Padding(0, 2, 0, 6);
 			tg.Controls.Add(btnBigSnap, 0, 2);
+			var btnBigTalents = CreateTalentSnapshotBtn("读取当前阵型 Battle V2 天赋（只读）");
+			btnBigTalents.Margin = new Padding(0, 2, 0, 6);
+			tg.Controls.Add(btnBigTalents, 0, 3);
 
 			var btnBigLegacy = new GameButton { Text = "展开全部旧功能面板（日常 / 挖矿 / 虚空 / 竞技场） ▾", Dock = DockStyle.Fill, Skin = GameButtonSkin.Stone, StretchWide = true, Font = UiTheme.UiFont(8.2f, FontStyle.Regular), Margin = new Padding(0, 2, 0, 2) };
 			btnBigLegacy.Click += delegate { testPvpShowLegacy = true; RebuildTestPvpSidebar(); };
-			tg.Controls.Add(btnBigLegacy, 0, 3);
+			tg.Controls.Add(btnBigLegacy, 0, 4);
 			pvpV3ToolsPage.Controls.Add(tg);
 
 			bodyHost.Controls.Add(pvpV3ToolsPage);
@@ -1312,6 +1329,53 @@ namespace AandmAuto
 			return string.Format("{0}\r\n来源:{1} · 武器W{2} · {3}格 · 符文{4}颗", nm, loadedFormationSource, wid, slots != null ? slots.Length : 0, runes != null ? runes.Length : 0);
 		}
 
+		private void LogFormationTalentSnapshot(Dictionary<string, object> snapshot)
+		{
+			if (snapshot == null) throw new InvalidOperationException("Creator 未返回阵型天赋快照");
+			var pool = GetDictionary(snapshot, "pool");
+			var remaining = GetDictionary(snapshot, "remaining");
+			var nodes = GetArray(snapshot, "nodes");
+			int fid = GetInt(snapshot, "formationId");
+			int total = GetInt(pool, "total");
+			int used = GetInt(snapshot, "used");
+			if (fid < 1 || string.IsNullOrEmpty(GetString(snapshot, "rulesVersion")) || pool == null || remaining == null || nodes == null ||
+				total < 0 || total > 30 || used < 0 || used > total ||
+				GetInt(pool, "crit") + GetInt(pool, "guard") + GetInt(pool, "heal") + GetInt(pool, "universal") != total)
+				throw new InvalidOperationException("阵型天赋快照缺少有效规则版本或点数数据");
+			AddLog(string.Format("阵型 F{0} 天赋 · 规则 {1} · 已用 {2}/{3} · 剩余 暴击{4}/防王{5}/回复{6}/通用{7}",
+				fid, GetString(snapshot, "rulesVersion"), used, total,
+				GetInt(remaining, "crit"), GetInt(remaining, "guard"), GetInt(remaining, "heal"), GetInt(remaining, "universal")), GreenColor);
+			foreach (object item in nodes)
+			{
+				var node = item as Dictionary<string, object>;
+				if (node == null || string.IsNullOrEmpty(GetString(node, "id")) || string.IsNullOrEmpty(GetString(node, "name")) ||
+					GetInt(node, "rank") < 1 || GetInt(node, "rank") > GetInt(node, "max_rank"))
+					throw new InvalidOperationException("阵型天赋节点资料无效");
+				AddLog(string.Format("  {0} [{1}] {2}/{3}", GetString(node, "name"), GetString(node, "branch"), GetInt(node, "rank"), GetInt(node, "max_rank")), AutoLogColor);
+			}
+			if (nodes.Length == 0) AddLog("  当前阵型尚未分配天赋点。", MutedColor);
+		}
+
+		private async Task ReadCurrentFormationTalentsAsync()
+		{
+			int fid = GetSelectedPvpFid();
+			if (!BeginTestPvpWork("读取阵型" + fid + "天赋")) return;
+			try
+			{
+				var state = await RunCreatorPvpOperationAsync("pvp_talents", new { formationId = fid }, 30000);
+				RequireCreatorPvpSuccess(state);
+				var snapshot = GetDictionary(state, "result");
+				if (GetInt(snapshot, "formationId") != fid) throw new InvalidOperationException("天赋回包阵型与当前选择不一致");
+				LogFormationTalentSnapshot(snapshot);
+				EndTestPvpWork("天赋已只读同步", GreenColor);
+			}
+			catch (Exception ex)
+			{
+				AddLog("读取阵型天赋失败：" + ex.Message, RedColor);
+				EndTestPvpWork("天赋读取失败", RedColor);
+			}
+		}
+
 		private void UpdateLoadedFormationUi()
 		{
 			if (pnlPvpDropZone != null && !pnlPvpDropZone.IsDisposed)
@@ -1329,7 +1393,8 @@ namespace AandmAuto
 
 		private bool BeginTestPvpWork(string title)
 		{
-			if (testPvpBusy)
+            if (testPvpRequiresReload) { AddLog("上次游戏操作尚未确认结束，请重新加载游戏后重试。", YellowColor); return false; }
+			if (testPvpBusy || HasActiveTask || lastRunning || startRequested || taskInitializing)
 			{
 				AddLog("当前已有 PvP 任务运行中，请先等待完成或点击「停止当前任务」。", YellowColor);
 				return false;
@@ -1340,7 +1405,9 @@ namespace AandmAuto
 				return false;
 			}
 			testPvpBusy = true;
+            testPvpWorkTitle = title;
 			testPvpCancel = new CancellationTokenSource();
+            RefreshTaskControls();
 			if (btnPvpStop != null && !btnPvpStop.IsDisposed) btnPvpStop.Enabled = true;
 			SetStatusUi(title, BlueColor, "正在执行 PvP 专项任务…");
 			return true;
@@ -1349,6 +1416,7 @@ namespace AandmAuto
 		private void EndTestPvpWork(string statusText, Color color)
 		{
 			testPvpBusy = false;
+            RefreshTaskControls();
 			if (testPvpCancel != null) { testPvpCancel.Dispose(); testPvpCancel = null; }
 			if (btnPvpStop != null && !btnPvpStop.IsDisposed) btnPvpStop.Enabled = false;
 			SetStatusUi(statusText, color, "");
@@ -1359,342 +1427,136 @@ namespace AandmAuto
 			if (testPvpCancel != null)
 			{
 				testPvpCancel.Cancel();
-				AddLog("已发送停止信号，正在安全中止并还原网络钩子…", YellowColor);
+				AddLog("已发送停止信号，正在安全中止当前任务…", YellowColor);
 			}
-		}
-
-		private async Task<string> ExecutePvpLuaRawAsync(string lua)
-		{
-			string script =
-				"(function(){" +
-				"try{" +
-				"  if(window.__MWA_APP && window.__MWA_APP.ready()){ return { ok: true, val: window.__MWA_APP.runLua(" + json.Serialize(lua) + ") }; }" +
-				"  var vm = window.__AANDM && window.__AANDM.vm;" +
-				"  if(vm && typeof vm.execute === 'function'){ return { ok: true, val: vm.execute(" + json.Serialize(lua) + ") }; }" +
-				"  return { ok: false, err: 'Lua VM 尚未就绪，请等待进入游戏主界面' };" +
-				"}catch(e){ return { ok: false, err: String(e && e.message ? e.message : e) }; }" +
-				"})()";
-			return await ExecuteScriptAsync(script);
-		}
-
-		private async Task<object> EvalLuaDecodedAsync(string lua)
-		{
-			string raw = await ExecutePvpLuaRawAsync(lua);
-			if (string.IsNullOrEmpty(raw) || raw == "null") return null;
-			try
-			{
-				var wrap = json.DeserializeObject(raw) as Dictionary<string, object>;
-				if (wrap != null && wrap.ContainsKey("ok"))
-				{
-					if (!Convert.ToBoolean(wrap["ok"]))
-					{
-						string err = wrap.ContainsKey("err") ? Convert.ToString(wrap["err"]) : "Lua 执行失败";
-						throw new Exception(err);
-					}
-					return wrap.ContainsKey("val") ? wrap["val"] : null;
-				}
-				return wrap ?? json.DeserializeObject(raw);
-			}
-			catch (Exception ex)
-			{
-				if (ex.Message.Contains("Lua") || ex.Message.Contains("VM")) throw;
-				return raw;
-			}
-		}
-
-		private static string ToLuaLiteral(object v)
-		{
-			if (v == null) return "nil";
-			if (v is bool) return ((bool)v) ? "true" : "false";
-			if (v is int || v is long || v is double || v is float || v is decimal) return Convert.ToString(v, System.Globalization.CultureInfo.InvariantCulture);
-			if (v is string)
-			{
-				string s = ((string)v).Replace("\\", "\\\\").Replace("\"", "\\\"").Replace("\r", "\\r").Replace("\n", "\\n");
-				return "\"" + s + "\"";
-			}
-			var dict = v as IDictionary<string, object>;
-			if (dict != null)
-			{
-				var sb = new StringBuilder("{ ");
-				bool first = true;
-				foreach (var kv in dict)
-				{
-					if (!first) sb.Append(", ");
-					first = false;
-					sb.Append(kv.Key).Append(" = ").Append(ToLuaLiteral(kv.Value));
-				}
-				sb.Append(" }");
-				return sb.ToString();
-			}
-			var list = v as IEnumerable;
-			if (list != null)
-			{
-				var sb = new StringBuilder("{ ");
-				bool first = true;
-				foreach (object item in list)
-				{
-					if (!first) sb.Append(", ");
-					first = false;
-					sb.Append(ToLuaLiteral(item));
-				}
-				sb.Append(" }");
-				return sb.ToString();
-			}
-			return "nil";
-		}
-
-		private string ReadEmbeddedLuaDeployer()
-		{
-			using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("AandmAuto.lua_auto_deploy.lua"))
-			{
-				if (s != null) using (var r = new StreamReader(s, Encoding.UTF8)) return r.ReadToEnd();
-			}
-			string fallback = Path.Combine(PvpSimDir, "lua_auto_deploy.lua");
-			if (File.Exists(fallback)) return File.ReadAllText(fallback, Encoding.UTF8);
-			throw new FileNotFoundException("未找到内置部署引擎 lua_auto_deploy.lua");
 		}
 
 		// =====================================================================
 		// Module 1 Execution: 1-Click Deploy Loaded Formation to F1~F5
 		// =====================================================================
 		private async Task DeployLoadedFormationAsync()
-		{
-			if (loadedFormation == null)
-			{
-				MessageBox.Show(this, "请先拖入一张本模拟器导出的一图流 PNG，或点击「选预设」载入阵容。", "尚未载入阵容", MessageBoxButtons.OK, MessageBoxIcon.Information);
-				return;
-			}
-			int fid = GetSelectedPvpFid();
-			bool syncRunes = pvpSyncRunes;
-			if (!BeginTestPvpWork("正在部署至阵型 " + fid)) return;
+        {
+            if (loadedFormation == null)
+            {
+                MessageBox.Show(this, "请先载入一图流 PNG 或预设阵容。", "尚未载入阵容");
+                return;
+            }
+            int fid = GetSelectedPvpFid();
+            if (!BeginTestPvpWork("正在部署至阵型 " + fid)) return;
+            string message = "部署失败";
+            Color color = RedColor;
+            try
+            {
+                var cfg = new Dictionary<string, object>(loadedFormation);
+                cfg["fid"] = fid;
+                cfg["weapon_id"] = GetIntField(loadedFormation, "weapon_id", GetIntField(loadedFormation, "weapon", 12));
+                cfg["setup_runes"] = pvpSyncRunes;
+                var result = await RunCreatorPvpOperationAsync("pvp_deploy", cfg, 300000);
+                if (testPvpCancel.IsCancellationRequested) { message = "部署已手动停止"; color = YellowColor; }
+                else
+                {
+                    RequireCreatorPvpSuccess(result);
+                    message = "阵型" + fid + " 部署完成";
+                    color = GreenColor;
+                    AddLog(message + " · " + json.Serialize(result), color);
+                }
+            }
+            catch (Exception ex) { AddLog("一键部署失败：" + ex.Message, RedColor); }
+            finally { EndTestPvpWork(message, color); }
+        }
 
-			var sw = Stopwatch.StartNew();
-			bool needCleanup = false;
-			try
-			{
-				// Scheme D: Cache compiled Lua deployer in VM by VERSION (skip 1,400-line recompile on hot swaps!)
-				var verCheck = await EvalLuaDecodedAsync("return _G.__ANTIGRA_AUTO_DEPLOY and _G.__ANTIGRA_AUTO_DEPLOY.VERSION or ''");
-				if (Convert.ToString(verCheck) != "3.0-serial-zero-stall")
-				{
-					string deployerLua = ReadEmbeddedLuaDeployer();
-					await EvalLuaDecodedAsync(deployerLua);
-				}
+        private async Task ApplyRunesInClientAsync(int[] tids, string label)
+        {
+            if (tids == null || tids.Length != 5 || !BeginTestPvpWork("无损切换符文：" + label)) return;
+            string message = "换符文失败";
+            Color color = RedColor;
+            try
+            {
+                var result = await RunCreatorPvpOperationAsync("pvp_runes", new { runes = tids, fid = GetSelectedPvpFid() }, 60000);
+                if (testPvpCancel.IsCancellationRequested) { message = "已停止换符文"; color = YellowColor; }
+                else
+                {
+                    RequireCreatorPvpSuccess(result);
+                    message = "符文切换完成";
+                    color = GreenColor;
+                    AddLog("符文已无损切换为 [" + label + "] · " + json.Serialize(result), color);
+                }
+            }
+            catch (Exception ex) { AddLog("换符文失败：" + ex.Message, RedColor); }
+            finally { EndTestPvpWork(message, color); }
+        }
 
-				int wid = GetIntField(loadedFormation, "weapon", GetIntField(loadedFormation, "weapon_id", 12));
-				var rawSlots = loadedFormation["slots"] as object[];
-				var slotList = new List<Dictionary<string, object>>();
-				if (rawSlots != null)
-				{
-					foreach (object o in rawSlots)
-					{
-						var sd = o as Dictionary<string, object>;
-						if (sd == null) continue;
-						slotList.Add(new Dictionary<string, object>
-						{
-							{ "id", GetIntField(sd, "id", 0) },
-							{ "name", sd.ContainsKey("name") ? Convert.ToString(sd["name"]) : "" },
-							{ "wash", sd.ContainsKey("wash") ? Convert.ToString(sd["wash"]) : "" }
-						});
-					}
-				}
-				var rawRunes = loadedFormation.ContainsKey("runes") ? loadedFormation["runes"] as object[] : null;
-				var runeList = new List<object>();
-				if (rawRunes != null)
-				{
-					foreach (object r in rawRunes)
-					{
-						var arr = r as object[];
-						if (arr != null && arr.Length >= 2)
-							runeList.Add(new int[] { Convert.ToInt32(arr[0]), Convert.ToInt32(arr[1]) });
-						else
-							runeList.Add(new int[] { Convert.ToInt32(r), 20 });
-					}
-				}
+        private static void RequireCreatorPvpSuccess(Dictionary<string, object> result)
+        {
+            object ok;
+            if (result == null || !result.TryGetValue("ok", out ok) || !Convert.ToBoolean(ok))
+                throw new InvalidOperationException(result != null && result.ContainsKey("err") ? Convert.ToString(result["err"]) : "Creator 任务未成功完成");
+        }
 
-				var cfg = new Dictionary<string, object>
-				{
-					{ "fid", fid },
-					{ "weapon_id", wid },
-					{ "reuse", true },
-					{ "reuse_idle", true },
-					{ "full_auto", true },
-					{ "max_forge_chance", true },
-					{ "auto_restock", true },
-					{ "setup_runes", syncRunes && runeList.Count == 5 },
-					{ "runes", runeList },
-					{ "slots", slotList }
-				};
+        private async Task<Dictionary<string, object>> RunCreatorPvpOperationAsync(string prefix, object args, int timeoutMs)
+        {
+            int page = pageGeneration;
+            string requestId = Guid.NewGuid().ToString("N");
+            var token = testPvpCancel.Token;
+            var timer = Stopwatch.StartNew();
+            Dictionary<string, object> state = null;
+            Exception failure = null;
+            bool startAttempted = false;
+            bool explicitRejection = false;
+            try
+            {
+                startAttempted = true;
+                var start = await InvokeCreatorDecodedAsync(prefix + "_start", CreatorArgsWithRequestId(args, requestId));
+                var startReply = start as Dictionary<string, object>;
+                explicitRejection = startReply != null && startReply.ContainsKey("ok") && !GetBool(startReply, "ok");
+                RequireCreatorStartAccepted(start, prefix + "_start", requestId);
+                state = start as Dictionary<string, object>;
+                int lastLog = 0;
+                while (!token.IsCancellationRequested)
+                {
+                    if (page != pageGeneration) throw new InvalidOperationException("游戏页面已变化，任务已停止");
+                    if (timer.ElapsedMilliseconds > timeoutMs) throw new TimeoutException("等待 Creator 任务结果超时");
+                    state = await InvokeCreatorDecodedAsync(prefix + "_status", CreatorRequestIdPayload(requestId)) as Dictionary<string, object>;
+                    if (page != pageGeneration) throw new InvalidOperationException("游戏页面已变化，忽略旧任务结果");
+                    if (state == null) throw new InvalidOperationException("Creator 任务状态缺失");
+                    RequireCreatorRequestMatch(state, requestId, prefix + "_status");
+                    var logs = state.ContainsKey("logs") ? state["logs"] as object[] : null;
+                    if (logs != null) while (lastLog < logs.Length) AddLog("  " + Convert.ToString(logs[lastLog++]), AutoLogColor);
+                    if (GetBool(state, "done")) break;
+                    await Task.Delay(40);
+                }
+            }
+            catch (Exception ex) { failure = ex; }
+            // C# 5 has no await in finally: clean up before propagating any failure.
+            if (startAttempted && !explicitRejection && page == pageGeneration)
+                await WaitCreatorPvpCleanupAsync(prefix + "_cleanup", prefix + "_status", page, requestId);
+            else if (startAttempted && !explicitRejection && page != pageGeneration)
+                testPvpRequiresReload = true;
+            if (failure != null) throw new InvalidOperationException(failure.Message, failure);
+            return state;
+        }
 
-				AddLog(string.Format("开始一键部署 -> 阵型{0}（同步符文:{1}，其余阵型严格保护）", fid, syncRunes ? "是" : "否"), BlueColor);
-				object startObj = await EvalLuaDecodedAsync("return _G.__ANTIGRA_AUTO_DEPLOY.start(" + ToLuaLiteral(cfg) + ")");
-				var stDict = startObj as Dictionary<string, object>;
-				if (stDict == null || !stDict.ContainsKey("ok") || !Convert.ToBoolean(stDict["ok"]))
-				{
-					string err = (stDict != null && stDict.ContainsKey("err")) ? Convert.ToString(stDict["err"]) : "启动失败（请确认已进入游戏主界面）";
-					throw new Exception(err);
-				}
-
-				int lastLog = 0;
-				Dictionary<string, object> finalStatus = null;
-				while (!testPvpCancel.IsCancellationRequested)
-				{
-					await Task.Delay(40);
-					var st = await EvalLuaDecodedAsync("return _G.__ANTIGRA_AUTO_DEPLOY.status()") as Dictionary<string, object>;
-					if (st == null) continue;
-					var logs = st.ContainsKey("logs") ? st["logs"] as object[] : null;
-					if (logs != null)
-					{
-						while (lastLog < logs.Length)
-						{
-							AddLog("  " + Convert.ToString(logs[lastLog++]), AutoLogColor);
-						}
-					}
-					if (st.ContainsKey("done") && Convert.ToBoolean(st["done"]))
-					{
-						finalStatus = st;
-						break;
-					}
-				}
-
-				await EvalLuaDecodedAsync("if _G.__ANTIGRA_AUTO_DEPLOY then _G.__ANTIGRA_AUTO_DEPLOY.cleanup() end; return true");
-				if (testPvpCancel.IsCancellationRequested)
-				{
-					EndTestPvpWork("部署已手动停止", YellowColor);
-					return;
-				}
-				if (finalStatus == null || !Convert.ToBoolean(finalStatus["ok"]))
-				{
-					string err = (finalStatus != null && finalStatus.ContainsKey("err")) ? Convert.ToString(finalStatus["err"]) : "部署超时或失败";
-					throw new Exception(err);
-				}
-				var res = finalStatus["result"] as Dictionary<string, object>;
-				var bs = res != null ? res["base_stats"] as Dictionary<string, object> : null;
-				var stMap = res != null ? res["stats"] as Dictionary<string, object> : null;
-				string statLine = bs != null
-					? string.Format("先{0} / 防{1} / 闪{2} / 王{3}", bs["speed"], bs["defense"], bs["dodge"], bs["authority"])
-					: "";
-				string timingLine = "";
-				var ps = res != null ? res["phase_sec"] as Dictionary<string, object> : null;
-				if (ps != null && stMap != null)
-				{
-					timingLine = string.Format("（换阵{0:0.1}s · 培养洗练{1:0.1}s · 符文{2:0.1}s · 总包{3} · 看门狗{4}）",
-						Convert.ToDouble(ps["formation"]), Convert.ToDouble(ps["train"]), Convert.ToDouble(ps["runes"]),
-						stMap.ContainsKey("packets") ? stMap["packets"] : 0,
-						stMap.ContainsKey("watchdogs") ? stMap["watchdogs"] : 0);
-				}
-				AddLog(string.Format("部署完成（耗时 {0:0.2}s）{1}！阵型{2} · 面板：{3}", sw.Elapsed.TotalSeconds, timingLine, fid, statLine), GreenColor);
-				EndTestPvpWork(string.Format("阵型{0} 部署完成 ({1:0.1}s)", fid, sw.Elapsed.TotalSeconds), GreenColor);
-			}
-			catch (Exception ex)
-			{
-				needCleanup = true;
-				AddLog("一键部署失败：" + ex.Message, RedColor);
-				EndTestPvpWork("部署失败", RedColor);
-			}
-			if (needCleanup)
-			{
-				try { await EvalLuaDecodedAsync("if _G.__ANTIGRA_AUTO_DEPLOY then _G.__ANTIGRA_AUTO_DEPLOY.cleanup() end; return true"); } catch { }
-			}
-		}
-
-		// =====================================================================
-		// Module 2 Execution: Lossless 5-Rune Switcher (ZERO UpgradeRune!)
-		// =====================================================================
-		private async Task ApplyRunesInClientAsync(int[] tids, string label)
-		{
-			if (tids == null || tids.Length != 5) return;
-			if (!BeginTestPvpWork("无损切换符文：" + label)) return;
-			var sw = Stopwatch.StartNew();
-			bool needRestore = false;
-			try
-			{
-				string targetLua = "{ " + string.Join(", ", Array.ConvertAll(tids, delegate(int x) { return x.ToString(); })) + " }";
-				string lua =
-					"local rl = require 'logic.rune'\n" +
-					"local net = require 'util.network'\n" +
-					"local target = " + targetLua + "\n" +
-					"if rl.SetSelectedAutoCompose then rl:SetSelectedAutoCompose(false) end\n" +
-					"if not _G.__ANTIGRA_ORIG_DISPATCH then _G.__ANTIGRA_ORIG_DISPATCH = net.event_listener.Dispatch end\n" +
-					"if rl.QueryRuneLoadouts and not _G.__ANTIGRA_ORIG_QUERY_RUNE_LOADOUTS then _G.__ANTIGRA_ORIG_QUERY_RUNE_LOADOUTS = rl.QueryRuneLoadouts end\n" +
-					"local orig = _G.__ANTIGRA_ORIG_DISPATCH\n" +
-					"local orig_ql = _G.__ANTIGRA_ORIG_QUERY_RUNE_LOADOUTS\n" +
-					"if orig_ql then rl.QueryRuneLoadouts = function(self) self.rune_query_pending = false; self.rune_query_needed = false; return false end end\n" +
-					"local ST = { done = false, ok = false, err = nil, exchanges = 0, equips = 0, retries = 0, inflight = nil, ts = 0 }\n" +
-					"_G.__PVP_RUNES = ST\n" +
-					"local function restore() net.event_listener.Dispatch = orig; if orig_ql then rl.QueryRuneLoadouts = orig_ql end end\n" +
-					"local function done_ok() ST.done = true; ST.ok = true; restore(); if orig_ql then pcall(function() rl:QueryRuneLoadouts() end) end end\n" +
-					"local function done_err(m) ST.done = true; ST.ok = false; ST.err = m; restore() end\n" +
-					"local function step()\n" +
-					"  if ST.done or ST.inflight then return end\n" +
-					"  if rl.SetSelectedAutoCompose then rl:SetSelectedAutoCompose(false) end\n" +
-					"  rl.rune_query_pending = false; rl.rune_query_needed = false; rl.rune_native_pending = 0\n" +
-					"  local all_r = rl:GetRuneList() or {}\n" +
-					"  if #all_r == 0 and not ST.queried then ST.queried = true; ST.inflight = 'query'; ST.ts = os.clock(); net:Send({ query_rune_info = {} }); return end\n" +
-					"  local eq = rl:GetRuneEquipmentList() or {}\n" +
-					"  local need = {}; for _, t in ipairs(target) do need[t] = (need[t] or 0) + 1 end\n" +
-					"  local chosen, used = {}, {}\n" +
-					"  for pos = 1, 5 do local r = eq[pos]; if r and (r.level or 0) >= 20 and (need[r.template_id] or 0) > 0 and not used[r.rune_id] then chosen[pos] = r; used[r.rune_id] = true; need[r.template_id] = need[r.template_id] - 1 end end\n" +
-					"  local rem = {}; for _, t in ipairs(target) do if (need[t] or 0) > 0 then rem[#rem + 1] = t; need[t] = need[t] - 1 end end\n" +
-					"  local ri, sw = 1, {}; for pos = 1, 5 do if not chosen[pos] then sw[pos] = rem[ri]; ri = ri + 1 end end\n" +
-					"  for pos = 1, 5 do if not chosen[pos] and sw[pos] then for _, r in ipairs(all_r) do if r.template_id == sw[pos] and (r.level or 0) >= 20 and not used[r.rune_id] then chosen[pos] = r; used[r.rune_id] = true; break end end end end\n" +
-					"  for pos = 1, 5 do if not chosen[pos] and sw[pos] then\n" +
-					"    local wt = sw[pos]; local low = nil\n" +
-					"    for _, r in ipairs(all_r) do if r.template_id == wt and not used[r.rune_id] then if not low or (r.level or 0) > (low.level or 0) then low = r end end end\n" +
-					"    if not low then return done_err('背包缺少符文 tid=' .. tostring(wt)) end\n" +
-					"    local donor = nil\n" +
-					"    for _, r in ipairs(all_r) do if (r.level or 0) >= 20 and not used[r.rune_id] and r.rune_id ~= low.rune_id then if not donor or ((r.equip_pos or 0) == 0 and (donor.equip_pos or 0) ~= 0) then donor = r end end end\n" +
-					"    if not donor then return done_err('没有可用的 Lv20 转换源符文') end\n" +
-					"    ST.inflight = 'exch'; ST.ts = os.clock(); ST.exchanges = ST.exchanges + 1; rl:ExchangeRuneProperty(low.rune_id, donor.rune_id); return\n" +
-					"  end end\n" +
-					"  for pos = 1, 5 do local wr = chosen[pos]; local cr = eq[pos]; if not cr or cr.rune_id ~= wr.rune_id then ST.inflight = 'equip'; ST.ts = os.clock(); ST.equips = ST.equips + 1; rl:EquipRune(pos, wr); return end end\n" +
-					"  done_ok()\n" +
-					"end\n" +
-					"_G.__PVP_RUNES_STEP = step\n" +
-					"net.event_listener.Dispatch = function(self, ev, msg, ...)\n" +
-					"  local r1, r2, r3 = orig(self, ev, msg, ...)\n" +
-					"  if not ST.done and (ev == 'rune_exchange_ret' or ev == 'equip_rune_ret' or ev == 'query_rune_info_ret' or ev == 'query_rune_loadouts_ret') then\n" +
-					"    if ev ~= 'query_rune_loadouts_ret' then ST.inflight = nil end\n" +
-					"    local res = type(msg) == 'table' and msg.result or 'success'\n" +
-					"    if ev ~= 'query_rune_info_ret' and ev ~= 'query_rune_loadouts_ret' and res ~= 'success' and res ~= '' then done_err(ev .. ':' .. tostring(res)) else pcall(step) end\n" +
-					"  end\n" +
-					"  return r1, r2, r3\n" +
-					"end\n" +
-					"step(); return true";
-
-				await EvalLuaDecodedAsync(lua);
-				Dictionary<string, object> st = null;
-				for (int i = 0; i < 250 && !testPvpCancel.IsCancellationRequested; i++)
-				{
-					await Task.Delay(40);
-					st = await EvalLuaDecodedAsync(
-						"local s = _G.__PVP_RUNES; if s and not s.done and s.inflight and (os.clock() - s.ts) > 1.2 then " +
-						"s.retries = (s.retries or 0) + 1; if s.retries > 4 then s.done = true; s.ok = false; s.err = '服务器未响应:' .. tostring(s.inflight) else s.inflight = nil; if _G.__PVP_RUNES_STEP then pcall(_G.__PVP_RUNES_STEP) end end end; return s"
-					) as Dictionary<string, object>;
-					if (st != null && st.ContainsKey("done") && Convert.ToBoolean(st["done"])) break;
-				}
-				await EvalLuaDecodedAsync("if _G.__ANTIGRA_ORIG_DISPATCH then require('util.network').event_listener.Dispatch = _G.__ANTIGRA_ORIG_DISPATCH end; if _G.__ANTIGRA_ORIG_QUERY_RUNE_LOADOUTS then require('logic.rune').QueryRuneLoadouts = _G.__ANTIGRA_ORIG_QUERY_RUNE_LOADOUTS end; return true");
-				if (testPvpCancel.IsCancellationRequested)
-				{
-					AddLog("已手动停止无损换符文。", YellowColor);
-					EndTestPvpWork("已停止", YellowColor);
-					return;
-				}
-				if (st == null || !Convert.ToBoolean(st["ok"]))
-					throw new Exception(st != null && st.ContainsKey("err") ? Convert.ToString(st["err"]) : "换符文超时");
-				AddLog(string.Format("符文已无损切换为 [{0}]（转换{1}次 · 装备{2}次 · 重试{3} · 耗时 {4:0.2}s）", label, st["exchanges"], st["equips"], st["retries"], sw.Elapsed.TotalSeconds), GreenColor);
-				EndTestPvpWork("符文切换完成", GreenColor);
-			}
-			catch (Exception ex)
-			{
-				needRestore = true;
-				AddLog("换符文失败：" + ex.Message, RedColor);
-				EndTestPvpWork("换符文失败", RedColor);
-			}
-			if (needRestore)
-			{
-				try { await EvalLuaDecodedAsync("if _G.__ANTIGRA_ORIG_DISPATCH then require('util.network').event_listener.Dispatch = _G.__ANTIGRA_ORIG_DISPATCH end; if _G.__ANTIGRA_ORIG_QUERY_RUNE_LOADOUTS then require('logic.rune').QueryRuneLoadouts = _G.__ANTIGRA_ORIG_QUERY_RUNE_LOADOUTS end; return true"); } catch { }
-			}
-		}
+        private async Task WaitCreatorPvpCleanupAsync(string cleanup, string status, int page, string requestId)
+        {
+            try
+            {
+                var request = CreatorRequestIdPayload(requestId);
+                var state = await InvokeCreatorDecodedAsync(cleanup, request) as Dictionary<string,object>;
+                var timer = Stopwatch.StartNew();
+                while (page == pageGeneration)
+                {
+                    if (state == null) throw new InvalidOperationException("未收到操作清理状态，请重新加载游戏后重试");
+                    RequireCreatorRequestMatch(state, requestId, cleanup);
+                    if (GetBool(state,"done")) return;
+                    if (timer.ElapsedMilliseconds > 30000) throw new TimeoutException("停止请求已提交，但当前服务器操作仍未结束，请重新加载游戏后重试");
+                    await Task.Delay(50);
+                    if(page != pageGeneration)return;
+                    state = await InvokeCreatorDecodedAsync(status, request) as Dictionary<string,object>;
+                    if (state != null) RequireCreatorRequestMatch(state, requestId, status);
+                }
+            }
+            catch { if (page == pageGeneration) testPvpRequiresReload = true; throw; }
+        }
 
 		private void ShowCustomRuneDialog()
 		{
@@ -1762,10 +1624,15 @@ namespace AandmAuto
 			var friends = new List<KeyValuePair<string, string>>();
 			try
 			{
-				var raw = await EvalLuaDecodedAsync(
-					"local s = require 'logic.social'; local out = {}; " +
-					"for _, f in pairs((s and s.friend_list) or {}) do if f.user_id then out[#out+1] = { uid = tostring(f.user_id), name = tostring(f.name or f.user_id) } end end; return out"
-				) as object[];
+                object[] raw = null;
+                for (int attempt = 0; attempt < 20; attempt++)
+                {
+                    object reply = await InvokeCreatorDecodedAsync("pvp_friends", null);
+                    raw = reply as object[];
+                    if (raw == null) throw new InvalidOperationException(CreatorFailureMessage(reply as Dictionary<string, object>, "pvp_friends"));
+                    if (raw.Length > 0) break;
+                    await Task.Delay(100);
+                }
 				if (raw != null)
 				{
 					foreach (object o in raw)
@@ -1776,10 +1643,11 @@ namespace AandmAuto
 					}
 				}
 			}
-			catch { }
+			catch (Exception ex) { AddLog("好友列表读取失败：" + ex.Message, YellowColor); return; }
 			if (friends.Count == 0)
 			{
-				foreach (var kv in KnownFriendLabels) friends.Add(kv);
+				AddLog("当前好友列表为空或仍在刷新，请稍后重试。", YellowColor);
+                return;
 			}
 
 			using (var dlg = new Form
@@ -1886,8 +1754,6 @@ namespace AandmAuto
 			var reportRows = new List<Dictionary<string, object>>();
 			try
 			{
-				await EvalLuaDecodedAsync(string.Format("local tl = require 'logic.troop'; if tl:GetCurFormationId() ~= {0} then tl:ChangeFormation({0}) end; return true", fid));
-				await Task.Delay(300);
 
 				foreach (var target in targets)
 				{
@@ -1897,39 +1763,38 @@ namespace AandmAuto
 					string label = target.Value;
 					AddLog(string.Format("开打 [F{0} vs {1}({2})] 共 {3} 把（严格在途=1）…", fid, label, uid, nEach), BlueColor);
 
-					string lua =
-						"local net = require 'util.network'\n" +
-						"if not _G.__ANTIGRA_ORIG_DISPATCH then _G.__ANTIGRA_ORIG_DISPATCH = net.event_listener.Dispatch end\n" +
-						"local orig = _G.__ANTIGRA_ORIG_DISPATCH\n" +
-						"local ST = { active = true, target = " + nEach + ", uid = " + ToLuaLiteral(uid) + ", wins = 0, losses = 0, resolved = 0, last_ts = os.clock(), err = nil, sample_bp = nil }\n" +
-						"_G.__PVP_B1 = ST\n" +
-						"net.event_listener.Dispatch = function(self, ev, msg, ...)\n" +
-						"  if ev == 'challenge_friend_ret' and ST.active then\n" +
-						"    if type(msg) == 'table' and msg.result == 'success' then\n" +
-						"      ST.resolved = ST.resolved + 1\n" +
-						"      if not ST.sample_bp then ST.sample_bp = msg.battle_property end\n" +
-						"      local w = (msg.is_winner == true or msg.is_winner == 1 or msg.is_win == true or msg.is_win == 1)\n" +
-						"      if w then ST.wins = ST.wins + 1 else ST.losses = ST.losses + 1 end\n" +
-						"      if ST.resolved < ST.target then ST.last_ts = os.clock(); net:Send({ challenge_friend = { user_id = ST.uid } })\n" +
-						"      else ST.active = false; net.event_listener.Dispatch = orig end\n" +
-						"    else ST.err = tostring(type(msg) == 'table' and msg.result or 'bad_msg'); ST.active = false; net.event_listener.Dispatch = orig end\n" +
-						"    return\n" +
-						"  end\n" +
-						"  return orig(self, ev, msg, ...)\n" +
-						"end\n" +
-						"net:Send({ challenge_friend = { user_id = ST.uid } }); return true";
-
-					await EvalLuaDecodedAsync(lua);
-					Dictionary<string, object> st = null;
-					while (!testPvpCancel.IsCancellationRequested)
-					{
-						await Task.Delay(120);
-						st = await EvalLuaDecodedAsync(
-							"local s = _G.__PVP_B1; if s and s.active and (os.clock() - s.last_ts) > 3.0 then s.last_ts = os.clock(); require('util.network'):Send({ challenge_friend = { user_id = s.uid } }) end; return s"
-						) as Dictionary<string, object>;
-						if (st == null || !Convert.ToBoolean(st["active"])) break;
-					}
-					await EvalLuaDecodedAsync("if _G.__PVP_B1 then _G.__PVP_B1.active = false end; if _G.__ANTIGRA_ORIG_DISPATCH then require('util.network').event_listener.Dispatch = _G.__ANTIGRA_ORIG_DISPATCH end; return true");
+                    int page = pageGeneration;
+                    string requestId = Guid.NewGuid().ToString("N");
+                    Dictionary<string, object> st = null;
+                    Exception battleFailure = null;
+                    bool startAttempted = false;
+                    bool explicitRejection = false;
+                    try
+                    {
+                        startAttempted = true;
+                        var started = await InvokeCreatorDecodedAsync("pvp_battle_start", CreatorArgsWithRequestId(new { fid = fid, user_id = uid, count = nEach }, requestId));
+                        var startReply = started as Dictionary<string, object>;
+                        explicitRejection = startReply != null && startReply.ContainsKey("ok") && !GetBool(startReply, "ok");
+                        RequireCreatorStartAccepted(started, "pvp_battle_start", requestId);
+                        while (!testPvpCancel.IsCancellationRequested)
+                        {
+                            if (page != pageGeneration) throw new InvalidOperationException("游戏页面已变化，切磋已停止");
+                            if (sw.Elapsed.TotalMinutes > 10) throw new TimeoutException("切磋结果等待超时");
+                            await Task.Delay(120);
+                            st = await InvokeCreatorDecodedAsync("pvp_battle_status", CreatorRequestIdPayload(requestId)) as Dictionary<string, object>;
+                            if (page != pageGeneration) throw new InvalidOperationException("游戏页面已变化，忽略旧切磋结果");
+                            if (st == null) throw new InvalidOperationException("切磋状态缺失");
+                            RequireCreatorRequestMatch(st, requestId, "pvp_battle_status");
+                            if (GetBool(st, "done") || !GetBool(st, "active")) break;
+                        }
+                        if (!testPvpCancel.IsCancellationRequested) RequireCreatorPvpSuccess(st);
+                    }
+                    catch (Exception ex) { battleFailure = ex; }
+                    if (startAttempted && !explicitRejection && page == pageGeneration)
+                        await WaitCreatorPvpCleanupAsync("pvp_battle_stop", "pvp_battle_status", page, requestId);
+                    else if (startAttempted && !explicitRejection && page != pageGeneration)
+                        testPvpRequiresReload = true;
+                    if (battleFailure != null) throw new InvalidOperationException(battleFailure.Message, battleFailure);
 
 					int wins = GetIntField(st, "wins", 0);
 					int losses = GetIntField(st, "losses", 0);
@@ -2042,58 +1907,67 @@ namespace AandmAuto
 		}
 
 		private async Task RunTestMercLoopAsync(string mode, string label, string washProp, int washVal)
-		{
-			if (!BeginTestPvpWork(label)) return;
-			try
-			{
-				string startLua;
-				if (mode == "gear") startLua = "return __MWA:start_merc_gear()";
-				else if (mode == "grow") startLua = "return __MWA:start_merc_grow()";
-				else if (mode == "contract") startLua = "return __MWA:start_merc_contract()";
-				else startLua = string.Format("return __MWA:start_merc_wash({0}, {1})", ToLuaLiteral(washProp), washVal);
-
-				var r0 = await EvalLuaDecodedAsync(startLua) as Dictionary<string, object>;
-				if (r0 != null && r0.ContainsKey("message")) AddLog("[" + label + "] " + Convert.ToString(r0["message"]), BlueColor);
-				if (r0 != null && r0.ContainsKey("done") && Convert.ToBoolean(r0["done"]))
-				{
-					EndTestPvpWork(label + " 完成", GreenColor);
-					return;
-				}
-
-				string lastMsg = "";
-				while (!testPvpCancel.IsCancellationRequested)
-				{
-					var step = await EvalLuaDecodedAsync("return __MWA:merc_step()") as Dictionary<string, object>;
-					if (step == null) { await Task.Delay(120); continue; }
-					string msg = step.ContainsKey("message") ? Convert.ToString(step["message"]) : "";
-					if (!string.IsNullOrEmpty(msg) && msg != lastMsg)
-					{
-						lastMsg = msg;
-						AddLog("[" + label + "] " + msg, AutoLogColor);
-					}
-					if (step.ContainsKey("done") && Convert.ToBoolean(step["done"]))
-					{
-						AddLog("[" + label + "] 完成：" + msg, GreenColor);
-						EndTestPvpWork(label + " 完成", GreenColor);
-						return;
-					}
-					int delayMs = 35;
-					if (step.ContainsKey("delaySeconds") && step["delaySeconds"] != null)
-					{
-						double ds;
-						if (double.TryParse(Convert.ToString(step["delaySeconds"]), out ds))
-							delayMs = Math.Max(15, Math.Min(300, (int)(ds * 1000)));
-					}
-					await Task.Delay(delayMs);
-				}
-				EndTestPvpWork(label + " 已停止", YellowColor);
-			}
-			catch (Exception ex)
-			{
-				AddLog(label + " 异常：" + ex.Message, RedColor);
-				EndTestPvpWork(label + " 失败", RedColor);
-			}
-		}
+        {
+            if (!BeginTestPvpWork(label)) return;
+            int page = pageGeneration;
+            string status = label + " 失败";
+            Color color = RedColor;
+            string requestId = Guid.NewGuid().ToString("N");
+            bool startAttempted = false;
+            bool explicitRejection = false;
+            try
+            {
+                if (mode != "gear" && mode != "grow" && mode != "contract" && mode != "wash") throw new ArgumentException("未知佣兵任务");
+                startAttempted = true;
+                object started = await InvokeCreatorDecodedAsync("start_merc_" + mode, CreatorArgsWithRequestId(new { wash = washProp, value = washVal }, requestId));
+                var startReply = started as Dictionary<string, object>;
+                explicitRejection = startReply != null && startReply.ContainsKey("ok") && !GetBool(startReply, "ok");
+                RequireCreatorStartAccepted(started, "start_merc_" + mode, requestId);
+                var state = started as Dictionary<string, object>;
+                if (state != null) RequireCreatorRequestMatch(state, requestId, "start_merc_" + mode);
+                string last = "";
+                bool firstPoll = true;
+                var timer = Stopwatch.StartNew();
+                while (!testPvpCancel.IsCancellationRequested)
+                {
+                    if (page != pageGeneration) throw new InvalidOperationException("游戏页面已变化，佣兵任务已停止");
+                    if (timer.Elapsed.TotalMinutes > 15) throw new TimeoutException("佣兵任务等待超时");
+                    if (state != null)
+                    {
+                        string message = GetString(state, "message");
+                        if (message.Length > 0 && message != last) { last = message; AddLog("[" + label + "] " + message, AutoLogColor); }
+                        if (GetString(state, "err").Length > 0) throw new InvalidOperationException(GetString(state, "err"));
+                        if (GetBool(state, "done"))
+                        {
+                            RequireCreatorPvpSuccess(state);
+                            var counts = GetDictionary(state, "result");
+                            if (counts != null)
+                                AddLog(string.Format("[{0}] 完成：锻造{1}次、等级{2}次、契约{3}次、突破洗练{4}次。",
+                                    label, GetInt(counts, "forge"), GetInt(counts, "level"), GetInt(counts, "contract"), GetInt(counts, "property")), GreenColor);
+                            status = label + " 完成"; color = GreenColor; break;
+                        }
+                    }
+                    if (!firstPoll) await Task.Delay(40);
+                    firstPoll = false;
+                    state = await InvokeCreatorDecodedAsync("merc_step", CreatorRequestIdPayload(requestId)) as Dictionary<string, object>;
+                    if (page != pageGeneration) throw new InvalidOperationException("游戏页面已变化，忽略旧佣兵结果");
+                    if (state == null) throw new InvalidOperationException("佣兵任务状态缺失");
+                    RequireCreatorRequestMatch(state, requestId, "merc_step");
+                }
+                if (testPvpCancel.IsCancellationRequested) { status = label + " 已停止"; color = YellowColor; }
+            }
+            catch (Exception ex) { AddLog(label + " 异常：" + ex.Message, RedColor); }
+            try
+            {
+                if (startAttempted && !explicitRejection && page == pageGeneration)
+                {
+                    await WaitCreatorPvpCleanupAsync("merc_cleanup", "merc_step", page, requestId);
+                }
+                else if (startAttempted && !explicitRejection && page != pageGeneration) testPvpRequiresReload = true;
+            }
+            catch (Exception ex) { if (page == pageGeneration) testPvpRequiresReload = true; status = label + " 清理失败"; color = RedColor; AddLog(status + "：" + ex.Message, color); }
+            EndTestPvpWork(status, color);
+        }
 
 		// =====================================================================
 		// Module 5: Built-in 10-Core Auto-Optimize Dialog (calls local maowa.mjs)
@@ -2267,27 +2141,33 @@ namespace AandmAuto
 			if (!BeginTestPvpWork("导出阵型" + fid + "一图流")) return;
 			try
 			{
-				string lua =
-					"local tl = require 'logic.troop'\n" +
-					"local rl = require 'logic.rune'\n" +
-					"local wnames = { [1]='speed', [2]='defense', [3]='dodge', [4]='authority' }\n" +
-					"local slots = {}\n" +
-					"for i, m in ipairs(tl:GetFormationMercenaryList(" + fid + ") or {}) do\n" +
-					"  local is_l = m.template_id >= 99000001\n" +
-					"  slots[i] = { id = m.template_id, name = (m.template_info and m.template_info.name) or '主角', wash = is_l and '' or (wnames[m.ex_prop_type or 0] or '') }\n" +
-					"end\n" +
-					"local runes = {}\n" +
-					"for pos = 1, 5 do local r = (rl:GetRuneEquipmentList() or {})[pos]; if r then runes[pos] = { r.template_id, r.level } end end\n" +
-					"return { name = '实机阵型F" + fid + "快照', weapon = tl:GetFormationWeaponId(" + fid + "), runes = runes, slots = slots }";
-
-				var snap = await EvalLuaDecodedAsync(lua) as Dictionary<string, object>;
+                int page = pageGeneration;
+                var snap = await InvokeCreatorDecodedAsync("pvp_snapshot", new { fid = fid }) as Dictionary<string, object>;
+                if(page != pageGeneration || testPvpCancel.IsCancellationRequested) { EndTestPvpWork("快照已取消", YellowColor); return; }
 				if (snap == null || !snap.ContainsKey("slots")) throw new Exception("未读取到阵型数据，请确认已登录进入主界面。");
 
 				string expDir = PvpExportsDir();
 				string stamp = DateTime.Now.ToString("yyyyMMdd_HHmmss");
 				string tmpJson = Path.Combine(expDir, string.Format("snapshot_F{0}_{1}.json", fid, stamp));
 				string outPng = Path.Combine(expDir, string.Format("snapshot_F{0}_{1}.png", fid, stamp));
+
+                var incomplete = GetArray(snap, "incomplete");
+                if (incomplete != null && incomplete.Length > 0)
+                {
+					File.WriteAllText(tmpJson, json.Serialize(snap), Encoding.UTF8);
+                    AddLog("已保存部分 JSON 快照：" + tmpJson + "；缺少数据：" + json.Serialize(incomplete), YellowColor);
+                    EndTestPvpWork("快照数据不完整，请同步游戏数据后重试", YellowColor);
+                    return;
+                }
+
+				var talentState = await RunCreatorPvpOperationAsync("pvp_talents", new { formationId = fid }, 30000);
+				RequireCreatorPvpSuccess(talentState);
+				var talentSnapshot = GetDictionary(talentState, "result");
+				if (GetInt(talentSnapshot, "formationId") != fid) throw new InvalidOperationException("天赋快照与导出阵型不一致");
+				LogFormationTalentSnapshot(talentSnapshot);
+				snap["battle_v2_talents"] = talentSnapshot;
 				File.WriteAllText(tmpJson, json.Serialize(snap), Encoding.UTF8);
+				AddLog("天赋数据已附入快照；本地旧版 PvP 模拟器尚未模拟 Battle V2 天赋效果。", YellowColor);
 
 				if (!HasLocalPvpSimToolkit())
 				{

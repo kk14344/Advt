@@ -89,23 +89,6 @@ namespace AandmAuto
             return DateTime.Now.AddSeconds(Math.Min(15.0, clamped));
         }
 
-        private async Task<bool> InitializeTaskAsync(string code)
-        {
-            int generation=taskGeneration;
-            taskInitializing=true;
-            try {
-                for(int attempt=0;attempt<90;attempt++) {
-                    if(generation!=taskGeneration)return false;
-                    string result=await ExecuteLuaAsync(code);
-                    if(generation!=taskGeneration)return false;
-                    if(result=="true")return true;
-                    ReportTaskMessage("等待游戏客户端加载…",true);
-                    await Task.Delay(1000);
-                }
-                throw new InvalidOperationException("等待游戏客户端超时，请重新加载游戏后重试");
-            } finally { if(generation==taskGeneration)taskInitializing=false; }
-        }
-
         private async void CancelTaskInPage()
         {
             if (!coreReady || IsDisposed) return;
@@ -118,7 +101,20 @@ namespace AandmAuto
             UpdateGamePollInterval();
             if (AnyTaskRunning() && runtimeHeartbeat != null) KeepPageRunning();
             if (btnMain == null || btnDaily == null || btnArena == null) return;
+#if TEST_PVP_EDITION
+            bool any = HasActiveTask || testPvpBusy || testPvpRequiresReload;
+#else
             bool any = HasActiveTask;
+#endif
+#if TEST_PVP_EDITION
+            if (testPvpBusy || testPvpRequiresReload)
+            {
+                foreach (var button in new[] { btnMain, btnDaily, btnArena, btnVoid, btnMine, btnWorkshop, btnGuildBoss,
+                    btnRune, btnDestiny, btnEarth, btnOrePacks, btnPush })
+                    if (button != null) button.Enabled = false;
+                return;
+            }
+#endif
             bool dailyActive = IsTaskRunning(AssistantTaskKind.Daily);
             bool arenaActive = IsTaskRunning(AssistantTaskKind.Arena);
             bool voidActive = IsTaskRunning(AssistantTaskKind.Void);

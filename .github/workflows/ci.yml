@@ -29,28 +29,38 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Build official & testpvp editions
+      - name: Build Creator official and testpvp editions
         shell: pwsh
         run: python tools/build.py --all
 
-      - name: Verify embedded assets and version markers
+      - name: Build Creator lowload edition
+        shell: pwsh
+        run: python tools/build.py --low-load
+
+      - name: Verify embedded assets for official and testpvp
         shell: pwsh
         run: powershell -ExecutionPolicy Bypass -File tools/verify_embedded.ps1 -Edition all
 
+      - name: Verify embedded assets for lowload
+        shell: pwsh
+        run: powershell -ExecutionPolicy Bypass -File tools/verify_embedded.ps1 -Edition lowload
+
+      - name: Run Creator adapter unit tests
+        shell: pwsh
+        run: node tools/test_creator_adapter.mjs
+
+      - name: Run Creator PvP unit tests
+        shell: pwsh
+        run: node tools/test_creator_pvp.mjs
+
+      - name: Run Creator CLI regression tests
+        shell: pwsh
+        run: node tools/test_creator_cli.mjs
+
       - name: Run updater, privacy & P2 end-to-end smoke tests
         shell: pwsh
-        run: |
-          python tools/test_updater.py --channel all
-          python tools/sync_game_data.py
+        run: python tools/test_updater.py --channel all
 
-      - name: Run Lua task & 1.44.13 regression suites
+      - name: Verify formation presets against static game tables
         shell: pwsh
-        run: |
-          node tools/test_tasks.cjs
-          node tools/test_background_133.cjs
-          node tools/test_mining_route_125.cjs
-          node tools/test_mining_reset.cjs
-          node tools/test_mystery_shop.cjs
-          node tools/test_daily_encounters.cjs
-          node tools/test_battle_replay.cjs
-          node tools/test_mining_band.cjs
+        run: python tools/sync_game_data.py

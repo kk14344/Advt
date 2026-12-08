@@ -73,6 +73,21 @@ namespace AandmAuto
         private void RecordDailyReview(object raw,bool merge)
         {
             if(raw==null)return;
+            var creatorReport = raw as Dictionary<string,object>;
+            if(creatorReport != null && !creatorReport.ContainsKey("rows") && creatorReport.ContainsKey("items"))
+            {
+                var rows = new List<ReviewRow>();
+                var items = GetArray(creatorReport,"items");
+                if(items != null)foreach(var item in items)
+                {
+                    var record = item as Dictionary<string,object>;
+                    if(record == null)continue;
+                    string key = GetString(record,"id");
+                    rows.Add(new ReviewRow { key = key, name = key, status = GetBool(record,"done") ? "已完成" : "未完成",
+                        detail = GetString(record,"reason"), retry = !GetBool(record,"done") });
+                }
+                raw = new DailyReview { account = GetString(creatorReport,"account"), day = GetInt(creatorReport,"day"), rows = rows };
+            }
             var incoming=json.Deserialize<DailyReview>(json.Serialize(raw));
             if(incoming==null||incoming.rows==null||incoming.rows.Count==0)return;
             var data=ReadReview();
@@ -145,9 +160,7 @@ namespace AandmAuto
                 if(dialog.ShowDialog(this)!=DialogResult.Retry||AnyTaskRunning())return;
             }
             var scope=prior.rows.Where(x=>x.retry).ToDictionary(x=>x.key,x=>true);
-            var account=json.Serialize(prior.account);
-            var command="__MWA:start_daily_unfinished("+account+", "+prior.day+", "+
-                "{"+string.Join(",",scope.Keys.Select(k=>"["+json.Serialize(k)+"]=true"))+"})";
+var command=json.Serialize(new { account = prior.account, day = prior.day, scope = scope.Keys.ToArray() });
             await StartDailyAsync(false,command);
         }
 
@@ -220,7 +233,7 @@ namespace AandmAuto
                 }finally{runePrompt=null;}
             }
             if(generation!=taskGeneration)return;
-            var reply=await ExecuteLuaAsync("return __MWA:choose_rune_target("+json.Serialize(chosen)+")");
+var reply=await InvokeCreatorRawAsync("choose_rune_target", new { id = chosen });
             if(reply!="true")AddLog("强化目标已变化，正在重新检查出战页。",YellowColor);
         }
 

@@ -12,11 +12,11 @@ namespace AandmAuto {
    pollTimer.Stop();autoLoginEnabled=false;
    webView.CoreWebView2.NavigateToString("<!doctype html><meta charset='utf-8'><body style='background:#182829;color:#f2d78c;font:24px sans-serif;text-align:center'><h2>账号同屏离线验收</h2><p>"+AppPaths.ProfileId+"</p><p id='status'>等待助手任务</p></body>");await Task.Delay(600);
    await ExecuteScriptAsync(@"window.multiProbe={starts:[],steps:0,pulses:0,profile:"+json.Serialize(AppPaths.ProfileId)+@",cookie:''};
-    window.__MWA_APP={ready:function(){return true},snapshot:function(){return {running:false}},backgroundPulse:function(){multiProbe.pulses++},cancelTask:function(){},stop:function(){return true},runLua:function(code){
-     if(code.indexOf('harvest_account()')>=0)return 'world:'+multiProbe.profile;
-     if(code.indexOf('GetCurrentSceneName')>=0)return true;
-     if(code.indexOf(':start_')>=0){var m=code.match(/:start_([a-z_]+)/);multiProbe.starts.push(m?m[1]:'?');document.getElementById('status').textContent='任务：'+multiProbe.starts.join(' → ');return true}
-     if(code.indexOf('_step(')>=0){multiProbe.steps++;if(code.indexOf('daily_step')>=0)return {done:true,message:'离线日常完成'};return {wait:true,message:'离线持续任务'}};return true;
+    window.__MWA_APP={ready:function(){return true},snapshot:function(){return {running:false}},backgroundPulse:function(){multiProbe.pulses++},cancelTask:function(){},stop:function(){return true},runCmd:function(op,p){
+     if(op==='harvest_account')return multiProbe.profile;
+     if(op==='login_state')return {ready:true,scene:'main',user_login:true,phase:'ready'};
+     if(op.indexOf('start_')===0){multiProbe.starts.push(op.slice(6));document.getElementById('status').textContent='任务：'+multiProbe.starts.join(' → ');return true}
+     if(/_step$/.test(op)){multiProbe.steps++;if(op==='daily_step')return {done:true,message:'离线日常完成'};return {wait:true,message:'离线持续任务'}};return true;
     }};");
    var cm=webView.CoreWebView2.CookieManager;cm.AddOrUpdateCookie(cm.CreateCookie("multiProfile",AppPaths.ProfileId,"isolation.invalid","/"));var cookies=await cm.GetCookiesAsync("https://isolation.invalid/");
    File.WriteAllText(Path.Combine(DataRoot(),"multi-cookie-debug.json"),json.Serialize(new {count=cookies.Count,values=cookies.Select(c=>c.Value).ToArray()}));

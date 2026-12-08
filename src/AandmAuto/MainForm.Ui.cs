@@ -173,7 +173,7 @@ namespace AandmAuto
 
 			pollTimer = new Timer { Interval = 1000 };
 			pollTimer.Tick += PollTimer_Tick;
-			dailyTaskTimer = new Timer { Interval = 45 };
+			dailyTaskTimer = new Timer { Interval = 25 };
 			dailyTaskTimer.Tick += FastTaskTick;
 
 			UpdateSettingsSummary();

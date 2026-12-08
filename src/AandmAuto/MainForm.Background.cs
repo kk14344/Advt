@@ -327,8 +327,9 @@ namespace AandmAuto
             try
             {
                 int generation = pageGeneration;
-                string scene = await ExecuteLuaAsync("return require('scene.scene_manager'):GetCurrentSceneName()");
-                if (scene != "\"login\"" || generation != pageGeneration || !CanSleepLogin(DateTime.UtcNow))
+                var loginState = NormalizeCreatorLoginState(await InvokeCreatorDecodedAsync("login_state", null) as System.Collections.Generic.Dictionary<string, object>);
+                string scene = loginState == null ? "" : GetString(loginState, "scene");
+                if (scene != "login" || generation != pageGeneration || !CanSleepLogin(DateTime.UtcNow))
                 {
                     if (Program.QuietResourceTest) loginSleepResult = "scene=" + scene;
                     return false;

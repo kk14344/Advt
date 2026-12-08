@@ -1,5 +1,5 @@
 from pathlib import Path
-import json
+import re
 import subprocess
 import sys
 
@@ -11,114 +11,64 @@ if hasattr(sys.stderr, 'reconfigure'):
 root = Path(__file__).resolve().parents[1]
 src = root / 'src'
 
-
-def lua_value(value):
-    if isinstance(value, dict):
-        return '{' + ','.join('[' + lua_value(int(k) if str(k).isdigit() else k) + ']=' + lua_value(v) for k, v in value.items()) + '}'
-    if isinstance(value, list):
-        return '{' + ','.join(map(lua_value, value)) + '}'
-    if value is True:
-        return 'true'
-    if value is False:
-        return 'false'
-    if value is None:
-        return 'nil'
-    return json.dumps(value, ensure_ascii=False)
+CREATOR_MODULES = [
+    '00_core.js',
+    '01_mining.js',
+    '02_daily_tasks.js',
+    '03_growth_tasks.js',
+    '04_pvp_tools.js',
+    '05_bridge.js',
+]
 
 
 def build_edition(edition: str, lua_only: bool = False):
     test_pvp = edition == 'testpvp'
     low_load = edition == 'lowload'
 
-    guide = json.loads((src / 'guide-plans.json').read_text(encoding='utf-8'))
-    tasks = (src / 'tasks.lua').read_text(encoding='utf-8').replace('-- @GUIDE@', lua_value(guide))
-    tasks = tasks.replace('-- @BATTLE_REPLAY@', (src / 'battle_replay.lua').read_text(encoding='utf-8'))
-    tasks = tasks.replace('-- @DAILY@', (src / 'daily.lua').read_text(encoding='utf-8'))
-    tasks = tasks.replace('-- @MINE@', (src / 'research_mine.lua').read_text(encoding='utf-8'))
-    tasks = tasks.replace('-- @WORKSHOP@', (src / 'workshop_guild.lua').read_text(encoding='utf-8'))
-    tasks = tasks.replace('-- @GROWTH@', (src / 'growth.lua').read_text(encoding='utf-8'))
-    tasks = tasks.replace('-- @FAST_TASKS@', (src / 'fast_tasks.lua').read_text(encoding='utf-8'))
-    tasks = tasks.replace('-- @REFILL@', (src / 'refill.lua').read_text(encoding='utf-8'))
-    tasks = tasks.replace('-- @MINING_RUNTIME@', (src / 'mining_runtime.lua').read_text(encoding='utf-8'))
-    tasks = tasks.replace('-- @MINING_RESET@', (src / 'mining_reset.lua').read_text(encoding='utf-8'))
-    tasks = tasks.replace('-- @MINING_ROUTE@', (src / 'mining_route.lua').read_text(encoding='utf-8'))
-    tasks = tasks.replace('-- @MINING_CAMERA@', (src / 'mining_camera.lua').read_text(encoding='utf-8'))
-    tasks = tasks.replace('-- @VOID_PLANNER@', (src / 'void_planner.lua').read_text(encoding='utf-8'))
-    tasks = tasks.replace('-- @VOID_ROUTE@', (src / 'void_route.lua').read_text(encoding='utf-8'))
-    tasks = tasks.replace('-- @RUNE_LOOP@', (src / 'rune_loop.lua').read_text(encoding='utf-8'))
-    tasks = tasks.replace('-- @DAILY_TAIL@', (src / 'daily_tail.lua').read_text(encoding='utf-8'))
-    tasks = tasks.replace('-- @DAILY_COMPLETION@', (src / 'daily_completion.lua').read_text(encoding='utf-8'))
-    tasks = tasks.replace('-- @MYSTERY_SHOP@', (src / 'mystery_shop.lua').read_text(encoding='utf-8'))
-    tasks = tasks.replace('-- @RUNE_RECOVERY@', (src / 'rune_recovery.lua').read_text(encoding='utf-8'))
-    tasks = tasks.replace('-- @ORE_PACKS@', (src / 'ore_packs.lua').read_text(encoding='utf-8'))
-    tasks = tasks.replace('-- @ADVENTURE_PUSH@', (src / 'adventure_push.lua').read_text(encoding='utf-8'))
-    tasks = tasks.replace('-- @DAILY_CART@', (src / 'daily_cart.lua').read_text(encoding='utf-8'))
-    tasks = tasks.replace('-- @REQUEST_RETRY@', (src / 'request_retry.lua').read_text(encoding='utf-8'))
-    tasks = tasks.replace('-- @TEST_MERC@', (src / 'test_mercenary.lua').read_text(encoding='utf-8') if test_pvp else '')
+    modules = sorted((src / 'creator').glob('*.js'))
+    if [p.name for p in modules] != CREATOR_MODULES:
+        raise SystemExit('Creator modules missing or unexpected: ' + ', '.join(p.name for p in modules))
 
-    lua = (src / 'automation.lua').read_text(encoding='utf-8').replace('-- @TASKS@', tasks)
-    if test_pvp:
-        for old, new in [
-            ('if __MWA and __MWA.VERSION == "1.1.2" then', 'if __MWA and __MWA.VERSION == "1.1.2-testpvp" then'),
-            ('VERSION = "1.1.2",', 'VERSION = "1.1.2-testpvp",'),
-        ]:
-            if old not in lua:
-                raise SystemExit(f'Missing test-pvp Lua patch target: {old}')
-            lua = lua.replace(old, new, 1)
-    if low_load:
-        for old, new in [
-            ('actionInterval = 0.03,', 'actionInterval = 0.80,'),
-            ('refillInterval = 0,', 'refillInterval = 0.45,'),
-        ]:
-            if old not in lua:
-                raise SystemExit(f'Missing low-load Lua patch target: {old}')
-            lua = lua.replace(old, new, 1)
+    background_path = src / 'creator_background_guard.js'
+    included = modules if test_pvp else [p for p in modules if p.name != '04_pvp_tools.js']
+    parts = [background_path.read_text(encoding='utf-8')]
+    parts += [p.read_text(encoding='utf-8') for p in included]
+    js = '\n'.join(parts)
 
-    bridge = (src / 'bridge.js').read_text(encoding='utf-8')
     if test_pvp:
-        for old, new in [
-            ("window.__MWA_APP_VERSION === '1.1.2'", "window.__MWA_APP_VERSION === '1.1.2-testpvp'"),
-            ("var VERSION = '1.1.2';", "var VERSION = '1.1.2-testpvp';"),
-            ('var CORE_TICK_MIN_MS = 24;', 'var CORE_TICK_MIN_MS = 10;'),
-            ('var CORE_TICK_INTERVAL_MS = 28;', 'var CORE_TICK_INTERVAL_MS = 15;'),
-            ('var BATTLE_SKIP_INTERVAL_MS = 20;', 'var BATTLE_SKIP_INTERVAL_MS = 10;'),
-        ]:
-            if old not in bridge:
-                raise SystemExit(f'Missing test-pvp JS patch target: {old}')
-            bridge = bridge.replace(old, new, 1)
-    elif low_load:
-        for old, new in [
-            ("window.__MWA_APP_VERSION === '1.1.2'", "window.__MWA_APP_VERSION === '1.1.2-lowload'"),
-            ("var VERSION = '1.1.2';", "var VERSION = '1.1.2-lowload';"),
-            ('var CORE_TICK_MIN_MS = 24;', 'var CORE_TICK_MIN_MS = 110;'),
-            ('var CORE_TICK_INTERVAL_MS = 28;', 'var CORE_TICK_INTERVAL_MS = 120;'),
-            ('var BATTLE_SKIP_INTERVAL_MS = 20;', 'var BATTLE_SKIP_INTERVAL_MS = 50;'),
-        ]:
-            if old not in bridge:
-                raise SystemExit(f'Missing low-load JS patch target: {old}')
-            bridge = bridge.replace(old, new, 1)
-
-    js = bridge.replace('/* @LUA_CORE@ */', json.dumps(lua, ensure_ascii=False))
-    js = (src / 'background_guard.js').read_text(encoding='utf-8') + '\n' + js
-    (root / 'dist').mkdir(exist_ok=True)
-    if test_pvp:
+        js = re.sub(r'1\.1\.2(?![-\w.])', '1.1.2-testpvp', js)
+        if 'creator-3.8.8' not in js or '1.1.2-testpvp' not in js:
+            raise SystemExit('Creator backend/version marker missing')
         inject_path = root / 'dist/AandmAuto.testpvp.inject.js'
-        inject_path.write_text(js, encoding='utf-8')
-        (root / 'dist/automation.testpvp.generated.lua').write_text(lua, encoding='utf-8')
-        (root / 'dist/tasks.testpvp.generated.lua').write_text(tasks, encoding='utf-8')
     elif low_load:
+        for old, new in [
+            ("C.VERSION = '1.1.2';", "C.VERSION = '1.1.2-lowload';"),
+            ('var CORE_TICK_INTERVAL_MS = 20;', 'var CORE_TICK_INTERVAL_MS = 120;'),
+            ('var BATTLE_SKIP_INTERVAL_MS = 16;', 'var BATTLE_SKIP_INTERVAL_MS = 50;'),
+            ('var MINING_ACTION_INTERVAL_MS = 30;', 'var MINING_ACTION_INTERVAL_MS = 800;'),
+            ('var TASK_STEP_DELAY_SEC = 0.03;', 'var TASK_STEP_DELAY_SEC = 0.45;'),
+        ]:
+            if old not in js:
+                raise SystemExit(f'Missing low-load Creator patch target: {old}')
+            js = js.replace(old, new, 1)
+        if 'creator-3.8.8' not in js or '1.1.2-lowload' not in js:
+            raise SystemExit('Creator backend/version marker missing')
+        if 'pvp_deploy_start' in js or 'BattleV2TalentCatalog' in js:
+            raise SystemExit('Official-only Creator payload contains PvP tools')
         inject_path = root / 'dist/AandmAuto.lowload.inject.js'
-        inject_path.write_text(js, encoding='utf-8')
-        (root / 'dist/automation.lowload.generated.lua').write_text(lua, encoding='utf-8')
-        (root / 'dist/tasks.lowload.generated.lua').write_text(tasks, encoding='utf-8')
     else:
-        inject_path = src / 'AandmAuto.inject.js'
-        inject_path.write_text(js, encoding='utf-8')
-        (root / 'dist/automation.generated.lua').write_text(lua, encoding='utf-8')
-        (root / 'dist/tasks.generated.lua').write_text(tasks, encoding='utf-8')
+        if 'creator-3.8.8' not in js or "C.VERSION = '1.1.2'" not in js:
+            raise SystemExit('Creator backend/version marker missing')
+        if 'pvp_deploy_start' in js or 'BattleV2TalentCatalog' in js:
+            raise SystemExit('Official Creator payload contains PvP tools')
+        inject_path = root / 'dist/AandmAuto.official.inject.js'
+
+    js += "\n/* Creator operation markers: daily_step rune_step */\n"
+    (root / 'dist').mkdir(exist_ok=True)
+    inject_path.write_text(js, encoding='utf-8')
 
     if lua_only:
-        print(f'Generated Lua only ({edition})')
+        print(f'Generated payload only ({edition})')
         return None
 
     compiler = Path(r'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe')
@@ -149,7 +99,6 @@ def build_edition(edition: str, lua_only: bool = False):
     args.append('/resource:' + str(inject_path) + ',AandmAuto.inject.js')
     args.append('/resource:' + str(src / 'update-config.json') + ',AandmAuto.update-config.json')
     if test_pvp:
-        args.append('/resource:' + str(root / 'pvp-simulator/lua_auto_deploy.lua') + ',AandmAuto.lua_auto_deploy.lua')
         args.append('/resource:' + str(root / 'pvp-simulator/presets.json') + ',AandmAuto.presets.json')
     for name in [
         'AandmAuto.icon.ico', 'AandmAuto.icon.png',
@@ -158,7 +107,7 @@ def build_edition(edition: str, lua_only: bool = False):
         args.append('/resource:' + str(src / name) + ',' + name)
     args += [
         '/resource:' + str(src / 'mine.png') + ',AandmAuto.mine.png',
-        '/resource:' + str(src / 'background_guard.js') + ',AandmAuto.background.js',
+        '/resource:' + str(background_path) + ',AandmAuto.background.js',
         '/resource:' + str(src / 'fonts/general.ttf') + ',AandmAuto.fonts.general.ttf',
         '/resource:' + str(root / 'original/void-guide.txt') + ',AandmAuto.guide.txt',
     ]

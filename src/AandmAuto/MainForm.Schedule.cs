@@ -79,7 +79,11 @@ namespace AandmAuto {
    reconcileAllWindowsTasks=!Program.ScheduledLaunch;
    scheduleTimer=new Timer{Interval=500};scheduleTimer.Tick+=ScheduleTick;scheduleTimer.Start();SetupTaskCommands();
   }
+#if TEST_PVP_EDITION
+  private bool AnyTaskRunning(){return testPvpRequiresReload||testPvpBusy||HasActiveTask||lastRunning||startRequested||taskInitializing;}
+#else
   private bool AnyTaskRunning(){return HasActiveTask||lastRunning||startRequested||taskInitializing;}
+#endif
   private void EnqueueSchedule(ScheduleRun run){scheduleBook.Pending.Add(run);SaveSchedule();AddLog(run.Name+"已排队，最长等待 "+run.MaxWaitMinutes+" 分钟。",BlueColor);}
   private void SyncHarvestWindowsTask(){
    harvestRegistrationRetryUtc=DateTime.MaxValue;
@@ -272,8 +276,10 @@ namespace AandmAuto {
    finally{scheduleBusy=false;}
   }
   private async Task<string> ReadScheduleAccountAsync(){
-   string world=json.Deserialize<string>(await ExecuteLuaAsync("return require('scene.scene_manager'):GetCurrentSceneName()=='world' and 'world:'..__MWA:harvest_account() or ''"))??"";
-   return world.StartsWith("world:",StringComparison.Ordinal)?world.Substring(6):"";
+   object account = await InvokeCreatorDecodedAsync("harvest_account", null);
+   var state = account as Dictionary<string,object>;
+   if(state == null)return account as string ?? "";
+   return GetBool(state,"ready") ? GetString(state,"userId") : "";
   }
   private async Task StartAssistantTaskAsync(string id){
    switch(id){case "daily":BtnDaily_Click(this,EventArgs.Empty);break;case "arena":BtnArena_Click(this,EventArgs.Empty);break;case "void":BtnVoid_Click(this,EventArgs.Empty);break;case "mine":BtnMine_Click(this,EventArgs.Empty);break;
@@ -283,6 +289,9 @@ namespace AandmAuto {
    }
   }
   private async Task StopCurrentTasksAsync(){
+#if TEST_PVP_EDITION
+   CancelTestPvpWork();
+#endif
    switch(activeTask){
     case AssistantTaskKind.Daily:StopDaily();break;
     case AssistantTaskKind.Arena:StopArena();break;

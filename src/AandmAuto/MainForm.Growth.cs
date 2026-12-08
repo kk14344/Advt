@@ -23,34 +23,34 @@ namespace AandmAuto
 		private async void BtnRune_Click(object sender, EventArgs e)
 		{
 			if (IsTaskRunning(AssistantTaskKind.Growth)) { CancelScheduledQueue(); StopGrowth(); AddLog("已停止符文任务。", YellowColor); return; }
-			if (!CanStartTask()) return;
+			if (!CanStartCreatorTask()) return;
 			await StartGrowthAsync("rune");
 		}
 
 		private async void BtnDestiny_Click(object sender, EventArgs e)
 		{
 			if (IsTaskRunning(AssistantTaskKind.Growth)) { CancelScheduledQueue(); StopGrowth(); AddLog("已停止宿命武器任务。", YellowColor); return; }
-			if (!CanStartTask()) return;
+			if (!CanStartCreatorTask()) return;
 			await StartGrowthAsync("destiny");
 		}
 
 		private async void BtnEarth_Click(object sender, EventArgs e)
 		{
 			if (IsTaskRunning(AssistantTaskKind.Growth)) { CancelScheduledQueue(); StopGrowth(); AddLog("已停止矿区首领任务。", YellowColor); return; }
-			if (!CanStartTask()) return;
+			if (!CanStartCreatorTask()) return;
             await StartGrowthAsync("miningBoss");
 		}
 
         private async void BtnOrePacks_Click(object sender,EventArgs e)
         {
             if(IsTaskRunning(AssistantTaskKind.Growth) && growthMode=="orepacks") { CancelScheduledQueue();StopGrowth();AddLog("已停止使用矿石包。",YellowColor);return; }
-            if(!CanStartTask())return;
+            if(!CanStartCreatorTask())return;
             await StartGrowthAsync("orepacks");
         }
         private async void BtnPush_Click(object sender,EventArgs e)
         {
             if(IsTaskRunning(AssistantTaskKind.Growth)&&growthMode=="push"){CancelScheduledQueue();StopGrowth();AddLog("已停止自动推关。",YellowColor);return;}
-            if(CanStartTask())await StartGrowthAsync("push");
+            if(CanStartCreatorTask())await StartGrowthAsync("push");
         }
 
 		private async Task StartGrowthAsync(string mode, bool continuousRune = true)
@@ -65,10 +65,8 @@ namespace AandmAuto
 			{
 				if (lastRunning || startRequested) await StopAutomationAsync();
 				if (generation != taskGeneration) return;
-				string code = mode == "rune" ? "__MWA:start_rune("+(continuousRune?"true":"false")+",true); return true"
-                    : (mode == "destiny" ? "__MWA:start_destiny(); return true" : mode=="orepacks" ? "__MWA:start_orepacks(); return true" : "__MWA:start_mining_boss(); return true");
-                if(mode=="push")code="__MWA:start_push(); return true";
-				if (!await InitializeTaskAsync(code)) return;
+                string operation = mode == "miningBoss" ? "mining_boss" : mode;
+                if (!await InitializeCreatorTaskAsync("start_" + operation, new { continuous = continuousRune, manualTarget = true })) return;
 				await TryGrowthStepAsync();
 			}
 			catch (Exception ex)
@@ -89,10 +87,8 @@ namespace AandmAuto
 			int generation = taskGeneration;
 			try
 			{
-				string lua = growthMode == "rune" ? "return __MWA:rune_step()"
-                    : (growthMode == "destiny" ? "return __MWA:destiny_step()" : growthMode=="orepacks" ? "return __MWA:orepacks_step()" : "return __MWA:mining_boss_step()");
-                if(growthMode=="push")lua="return __MWA:push_step()";
-				string resultJson = await ExecuteLuaAsync(lua);
+                string operation = growthMode == "miningBoss" ? "mining_boss" : growthMode;
+                string resultJson = await InvokeCreatorRawAsync(operation + "_step", null);
 				if (generation != taskGeneration) return;
 				if (string.IsNullOrEmpty(resultJson) || resultJson == "null")
 				{

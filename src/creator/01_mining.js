@@ -21,14 +21,15 @@
     if (!C.cfg.followMiningCamera) { M.followPosition = ''; return; }
     var s = M.snapshot;
     if (!s || !pos(s.cur_position)) return;
-    var position = key(s.cur_position);
-    if (position === M.followPosition) return;
     var views = C.findComponents ? C.findComponents('MiningView') : [];
     for (var i = 0; i < views.length; i++) {
       var view = views[i];
       if (!view || typeof view.centerOn !== 'function' || view.playing || view.cover || view.leaving) continue;
       if (view.entered === false && view.mapMode === false) continue;
-      try { view.centerOn({ x: s.cur_position.x, y: s.cur_position.y }); M.followPosition = position; } catch (e) { C.log('镜头跟随失败：' + String(e && e.message || e)); }
+      var camera = view.camera;
+      var drifted = !!camera && (Math.abs(Number(camera.x) - s.cur_position.x) > 1 || Math.abs(Number(camera.y) - s.cur_position.y) > 1);
+      if (key(s.cur_position) === M.followPosition && !drifted) continue;
+      try { view.centerOn({ x: s.cur_position.x, y: s.cur_position.y }); M.followPosition = key(s.cur_position); } catch (e) { C.log('镜头跟随失败：' + String(e && e.message || e)); }
       break;
     }
   }
@@ -190,6 +191,9 @@
   async function region() {
     var stream = M.world && M.world.stream || M.stream; if (!stream) return;
     stream.expire(seconds());
+    // The engine keeps only four windows and solveMonster resets the whole
+    // stream, so a narrow loaded() pre-check here mostly causes stale maps.
+    // stream.request() already de-duplicates covered windows safely.
     var request = stream.request(M.snapshot.cur_position, 40, 40, seconds());
     if (!request) return;
     try { var ret = await C.rpc('query_mining_block_info', request); if (ret && ret.request_id) stream.receive(ret); if (M.world) M.world.consume(); M.lastRegion = Date.now(); }
@@ -653,30 +657,27 @@
     M.stats.dig++; M.picks += Math.max(0, previous - M.snapshot.dig_count); M.strength += Number(b && b.strength_pt) || 0;
   }
   async function useTool(id, num) {
-    if (M.world) await execute(M.world.tool(id, num));
-    else { var r = success(await mutate('use_mining_tool', { resource_id: id, num: num }), 'use_mining_tool'); if (r.resource_id !== id || r.num !== num) throw new Error('矿工包回包不一致'); }
-    await C.rpc('query_resource_list', {}); await query();
+    if (M.world) { await execute(M.world.tool(id, num)); consumeWorld(M.world); }
+    else { var r = success(await mutate('use_mining_tool', { resource_id: id, num: num }), 'use_mining_tool'); if (r.resource_id !== id || r.num !== num) throw new Error('矿工包回包不一致'); await query(); }
+    if (!C.hasGameplayObserver || !C.hasGameplayObserver()) await C.rpc('query_resource_list', {});
   }
   function bagItem(template) { var bag = C.moduleData('query_bag_info_ret'); return bag && (bag.item_list || []).find(function (i) { return Number(i.template_id) === template && Number(i.count == null ? 1 : i.count) > 0; }); }
   async function refill() {
     if (C.cfg.autoUseEarthHeart && !C.moduleData('query_bag_info_ret')) await C.rpc('query_bag_info', {});
-    var before = M.snapshot.dig_count, heart = C.cfg.autoUseEarthHeart && bagItem(6000005);
+    var before = M.snapshot.dig_count, heart = C.cfg.autoUseEarthHeart && bagItem(6000005), refreshed = false;
     if (heart) { var r = success(await mutate('use_item', { item_id: heart.item_id }), 'use_item'); if (r.item_id !== heart.item_id) throw new Error('大地之心回包不一致'); await C.rpc('query_bag_info', {}); await C.rpc('query_resource_list', {}); }
     else if (C.cfg.autoUseMiningBag && C.resource('ultimate_tool') > 0) {
-      // Native MiningWorld accepts 1..5 packs per call; use a real batch so
-      // refills do not degenerate into one-pack RPCs. Keep the batch within
-      // inventory and the local pickaxe capacity to avoid wasting items.
-      var capacity = Math.max(0, Number(M.snapshot.dig_max_count) - before);
-      // One item grants five picks. Prefer the requested five-item batch; only
-      // trim it when inventory or remaining pickaxe capacity cannot hold all
-      // 25 picks. The refill branch itself is entered only when the current
-      // count is below the active golem requirement.
-      var capacityBatch = capacity >= 5 ? Math.max(1, Math.floor(capacity / 5)) : 1;
-      var batch = Math.min(5, C.resource('ultimate_tool'), capacityBatch);
-      await useTool(29, batch);
+      // MiningWorld.tool accepts 1..5 packs per call and grants five picks
+      // each. Always spend a full five-pack batch so a refill costs one round
+      // trip instead of five; only trim when inventory itself is smaller.
+      var batch = Math.max(1, Math.min(5, C.resource('ultimate_tool')));
+      await useTool(29, batch); refreshed = true;
     }
     else { setStatus('矿镐不足', '等待恢复或补充矿工包'); M.next = Date.now() + 5000; return; }
-    await query(); if (M.snapshot.dig_count <= before) { M.refillBlocked = true; throw new Error('补充后矿镐未增加，停止重复消耗'); }
+    // useTool already committed a fresh snapshot; a second round trip only
+    // delays the next dig.
+    if (!refreshed) await query();
+    if (M.snapshot.dig_count <= before) { M.refillBlocked = true; throw new Error('补充后矿镐未增加，停止重复消耗'); }
   }
   async function eventTarget(t) {
     var w = M.world, generation = M.generation, info, solvedMonster = false;

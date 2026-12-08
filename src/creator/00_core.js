@@ -318,7 +318,11 @@
     OriginalRecycleOutcome: '炼化结果',
     OriginalExplorationLoot: '探险战利品',
     OriginalAdventureQuickReward: '探险扫荡奖励',
-    OriginalHotRewards: '招募结果'
+    OriginalHotRewards: '招募结果',
+    // The mining golem sheet ("魔像LV30 / 开始战斗"). The assistant already
+    // issued prepareMonster + solveMonster for the same event, so confirming
+    // it here would submit a second paid dig_block. Close it instead.
+    OriginalMiningEventDialog: '魔像战斗确认'
   };
   // These are the pre-battle event sheets (the screenshot with the green
   // “开始战斗” button).  They are not merely result popups: clicking the
@@ -472,6 +476,20 @@
     });
   };
   C.trySkipBattle = function () { if (!C.cfg.autoSkipBattle) return; C.findComponents('BattleView').forEach(skipBattleView); };
+  // MiningView opens the manual golem sheet whenever it observes a
+  // mining.event.query receipt. The assistant issues that query itself and
+  // then fights the event through its own plans, so the sheet would only
+  // block the map. Suppress it while automation owns the surface.
+  function miningViewHooks() {
+    var m = C.mod('MiningView'), proto = m && m.MiningView && m.MiningView.prototype;
+    if (!proto || proto.__mwaOpenEvent || typeof proto.openEvent !== 'function') return;
+    var openEvent = proto.openEvent;
+    proto.__mwaOpenEvent = openEvent;
+    proto.openEvent = function () {
+      if (C.isAutomationOverlayActive()) return Promise.resolve();
+      return openEvent.apply(this, arguments);
+    };
+  }
   function battleHooks() {
     var m = C.mod('BattleView'), proto = m && m.BattleView && m.BattleView.prototype;
     if (!proto || proto.__mwaUpdate || typeof proto.update !== 'function') return;
@@ -493,6 +511,7 @@
   C.tickOnce = C.tick = function () {
     if (!C.ensureReady()) return;
     battleHooks();
+    miningViewHooks();
     C.dismissBlockingPopups();
     C.recoverUiInteraction();
     C.tickHandlers.forEach(function (handler) { try { var result = handler(); if (result && result.catch) result.catch(function (e) { C.lastError = String(e); C.log(C.lastError); }); } catch (e) { C.lastError = String(e); C.log(C.lastError); } });

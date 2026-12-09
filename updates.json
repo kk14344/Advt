@@ -1,30 +1,30 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-27T09:38:56Z",
+  "updatedAt": "2026-12-01T12:08:22Z",
   "channels": {
     "official": {
-      "version": "1.1.1",
-      "tag": "official-v1.1.1",
+      "version": "1.1.2",
+      "tag": "official-v1.1.2",
       "fileName": "冒险与挖矿自动助手-优化版.exe",
       "assetName": "AandmAuto-Official.exe",
-      "sha256": "6b213b27e3b7da652801f7d2e46d20ee0251dd91de7583b19d30f15030db0763",
-      "size": 6194688,
-      "publishedAt": "2026-11-27T09:38:56Z",
-      "notes": "chore(release): bump version to v1.1.1 and make version checks dynamic",
-      "downloadUrl": "https://github.com/kk14344/Advt/releases/download/official-v1.1.1/AandmAuto-Official.exe",
-      "releaseUrl": "https://github.com/kk14344/Advt/releases/tag/official-v1.1.1"
+      "sha256": "f5d6413dd6cc9475b690f7a2ae817df757cd51df4ca9876f61ec5c686042039b",
+      "size": 6213632,
+      "publishedAt": "2026-12-01T12:08:22Z",
+      "notes": "feat(v1.1.2): kill-first daily mining optimization and schedule auto-close/cleanup fixes\r\n\r\n- Optimize post-depth daily auto-mining in src/mining_route.lua and src/automation.lua (kill-first pathing, reserveTnt gating, sealed nightmare skip when autoMiningTnt=false and golem=0)\r\n- Fix CloseFinishedSchedule so --scheduled-run, --checkin-run, and --harvest-run reliably auto-close after finishing tasks (with 10s idle fallback and manual-restore protection)\r\n- Default ScheduleBook background followups to opt-in (Version 3), auto-clean legacy silent default-on followups and dead-path orphan Windows scheduled tasks on startup, reconcile disabled tasks bidirectionally, fix StopQueueRequested/SyncScheduleSwitches traps, and add one-click \"关闭全部定时\"\r\n- Bump version to 1.1.2 across both editions and add tools/test_schedule_autoclose.ps1",
+      "downloadUrl": "https://github.com/kk14344/Advt/releases/download/official-v1.1.2/AandmAuto-Official.exe",
+      "releaseUrl": "https://github.com/kk14344/Advt/releases/tag/official-v1.1.2"
     },
     "testpvp": {
-      "version": "1.1.1",
-      "tag": "testpvp-v1.1.1",
+      "version": "1.1.2",
+      "tag": "testpvp-v1.1.2",
       "fileName": "冒险与挖矿自动助手-测试服PvP版.exe",
       "assetName": "AandmAuto-TestPvP.exe",
-      "sha256": "f67d7f72177d4e3622bd36070bce1d97535b7d6896c2a6a551da29402764309d",
-      "size": 6487040,
-      "publishedAt": "2026-11-27T09:38:24Z",
-      "notes": "chore(release): bump version to v1.1.1 and make version checks dynamic",
-      "downloadUrl": "https://github.com/kk14344/Advt/releases/download/testpvp-v1.1.1/AandmAuto-TestPvP.exe",
-      "releaseUrl": "https://github.com/kk14344/Advt/releases/tag/testpvp-v1.1.1"
+      "sha256": "ace83fe86b3c0e6ca310f2f2d6cf453dc36e77949a6fcae46d8613ff3c46b31d",
+      "size": 6505984,
+      "publishedAt": "2026-12-01T12:07:51Z",
+      "notes": "feat(v1.1.2): kill-first daily mining optimization and schedule auto-close/cleanup fixes\r\n\r\n- Optimize post-depth daily auto-mining in src/mining_route.lua and src/automation.lua (kill-first pathing, reserveTnt gating, sealed nightmare skip when autoMiningTnt=false and golem=0)\r\n- Fix CloseFinishedSchedule so --scheduled-run, --checkin-run, and --harvest-run reliably auto-close after finishing tasks (with 10s idle fallback and manual-restore protection)\r\n- Default ScheduleBook background followups to opt-in (Version 3), auto-clean legacy silent default-on followups and dead-path orphan Windows scheduled tasks on startup, reconcile disabled tasks bidirectionally, fix StopQueueRequested/SyncScheduleSwitches traps, and add one-click \"关闭全部定时\"\r\n- Bump version to 1.1.2 across both editions and add tools/test_schedule_autoclose.ps1",
+      "downloadUrl": "https://github.com/kk14344/Advt/releases/download/testpvp-v1.1.2/AandmAuto-TestPvP.exe",
+      "releaseUrl": "https://github.com/kk14344/Advt/releases/tag/testpvp-v1.1.2"
     }
   },
   "mirrors": [

@@ -6,52 +6,152 @@
 <title>冒险与挖矿 · 实服真规则 PvP 模拟器</title>
 <style>
   :root {
-    --bg: #0f1218;
-    --card: #171c26;
-    --card2: #1e2432;
-    --border: #2b3346;
-    --text: #e6edf7;
-    --muted: #8b98b0;
-    --accent: #4f8cff;
-    --good: #34d399;
-    --warn: #fbbf24;
-    --bad: #f87171;
+    --bg:        #0E0905;
+    --card:      #191208;
+    --card2:     #221A08;
+    --border:    #352610;
+    --border-hi: #5A421A;
+    --text:      #EEE0C4;
+    --muted:     #8A7555;
+    --dim:       #5A4830;
+    --gold:      #D4922A;
+    --gold-hi:   #F0B84A;
+    --gold-glow: rgba(212,146,42,.22);
+    --accent:    #D4922A;
+    --good:      #4EAD78;
+    --warn:      #D4A030;
+    --bad:       #D45040;
+    --coop:      #5A9ED4;
+    --stat-bp:        #D4922A;
+    --stat-speed:     #5ABAE8;
+    --stat-defense:   #7CB87A;
+    --stat-dodge:     #C8A844;
+    --stat-authority: #E07840;
   }
   * { box-sizing: border-box; }
-  body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--bg); color: var(--text); font-size: 13px; }
-  header { padding: 12px 18px; border-bottom: 1px solid var(--border); background: var(--card); display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
-  header h1 { margin: 0; font-size: 16px; font-weight: 600; }
-  .sub { color: var(--muted); font-size: 12px; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    font-size: 13px;
+    line-height: 1.5;
+  }
+
+  /* ── Header ── */
+  header {
+    padding: 10px 18px;
+    border-bottom: 1px solid var(--border);
+    background: var(--card);
+    display: flex; flex-wrap: wrap; gap: 10px;
+    align-items: center; justify-content: space-between;
+  }
+  header h1 { margin: 0; font-size: 15px; font-weight: 700; color: var(--gold-hi); letter-spacing: .01em; }
+  .sub { color: var(--muted); font-size: 11.5px; }
   .toolbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  select, input, button, textarea { background: var(--card2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 6px 9px; font-size: 12px; }
-  button { cursor: pointer; font-weight: 500; transition: 0.15s; }
-  button:hover { border-color: var(--accent); }
-  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
-  button.good { background: #14532d; border-color: #22c55e; color: #dcfce7; }
-  main { padding: 14px; display: grid; grid-template-columns: 1fr 1fr; gap: 14px; max-width: 1600px; margin: 0 auto; }
+
+  /* ── Form controls ── */
+  select, input, button, textarea {
+    background: var(--card2); color: var(--text);
+    border: 1px solid var(--border-hi); border-radius: 4px;
+    padding: 5px 9px; font-size: 12px; outline: none;
+    transition: border-color .15s, box-shadow .15s;
+  }
+  select:focus, input:focus { border-color: var(--gold); box-shadow: 0 0 0 2px var(--gold-glow); }
+  button { cursor: pointer; font-weight: 600; transition: .15s; }
+  button:hover { border-color: var(--gold-hi); color: var(--gold-hi); }
+  button:active { transform: translateY(1px); }
+  button.primary { background: var(--gold); border-color: var(--gold); color: #0E0905; font-weight: 700; }
+  button.primary:hover { background: var(--gold-hi); border-color: var(--gold-hi); color: #0E0905; }
+  button.good { background: rgba(78,173,120,.12); border-color: #2d7a52; color: var(--good); }
+  button.good:hover { background: rgba(78,173,120,.26); border-color: var(--good); }
+
+  /* ── Layout ── */
+  main { padding: 14px; display: grid; grid-template-columns: 1fr 1fr; gap: 12px; max-width: 1600px; margin: 0 auto; }
   @media (max-width: 1100px) { main { grid-template-columns: 1fr; } }
-  .panel { background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+
+  /* ── Panels ── */
+  .panel { background: var(--card); border: 1px solid var(--border); border-radius: 7px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
   .full-row { grid-column: 1 / -1; }
   .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-  .stats-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px; }
-  .stat-box { background: var(--card2); border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px; }
-  .stat-box .k { color: var(--muted); font-size: 11px; }
-  .stat-box .v { font-size: 14px; font-weight: 700; margin-top: 2px; }
-  .badge { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 11px; background: #232c40; border: 1px solid var(--border); margin-right: 4px; }
-  .badge.ok { border-color: #166534; background: #052e16; color: var(--good); }
-  .badge.err { border-color: #991b1b; background: #450a0a; color: var(--bad); }
-  .badge.coop { border-color: #1d4ed8; background: #172554; color: #93c5fd; }
-  .slots-wrap { max-height: 360px; overflow-y: auto; border: 1px solid var(--border); border-radius: 6px; }
+
+  /* ── Stat boxes ── */
+  .stats-grid { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
+  .stat-box {
+    background: var(--card2);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--border-hi);
+    border-radius: 4px;
+    padding: 6px 8px;
+  }
+  .stat-box[data-stat="bp"]        { border-left-color: var(--stat-bp); }
+  .stat-box[data-stat="speed"]     { border-left-color: var(--stat-speed); }
+  .stat-box[data-stat="defense"]   { border-left-color: var(--stat-defense); }
+  .stat-box[data-stat="dodge"]     { border-left-color: var(--stat-dodge); }
+  .stat-box[data-stat="authority"] { border-left-color: var(--stat-authority); }
+  .stat-box .k { color: var(--muted); font-size: 10.5px; }
+  .stat-box .v { font-size: 14px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+
+  /* ── Badges ── */
+  .badge { display: inline-block; padding: 2px 7px; border-radius: 3px; font-size: 11px; background: var(--card2); border: 1px solid var(--border); margin-right: 4px; }
+  .badge.ok   { border-color: #2d7a52; background: rgba(78,173,120,.12);  color: var(--good); }
+  .badge.err  { border-color: #8c2a22; background: rgba(212,80,64,.12);   color: var(--bad); }
+  .badge.coop { border-color: #2a5a8c; background: rgba(90,158,212,.12);  color: var(--coop); }
+
+  /* ── Slots table ── */
+  .slots-wrap { max-height: 320px; overflow-y: auto; border: 1px solid var(--border); border-radius: 4px; }
+  .slots-wrap::-webkit-scrollbar { width: 6px; }
+  .slots-wrap::-webkit-scrollbar-track { background: var(--card2); }
+  .slots-wrap::-webkit-scrollbar-thumb { background: var(--border-hi); border-radius: 3px; }
   table { width: 100%; border-collapse: collapse; }
-  th, td { padding: 4px 6px; border-bottom: 1px solid #222938; text-align: left; }
+  th, td { padding: 5px 7px; border-bottom: 1px solid #1E1508; text-align: left; }
   th { background: var(--card2); position: sticky; top: 0; color: var(--muted); font-weight: 600; font-size: 11px; }
-  .mini-btn { padding: 2px 6px; font-size: 11px; }
-  .tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--border); padding-bottom: 8px; }
-  .tab-btn.active { background: var(--accent); border-color: var(--accent); color: #fff; }
-  .log-box { max-height: 360px; overflow-y: auto; font-family: Consolas, monospace; font-size: 12px; background: #0b0e14; padding: 10px; border-radius: 6px; border: 1px solid var(--border); line-height: 1.55; }
+  tr:last-child td { border-bottom: none; }
+  tr:hover td { background: rgba(255,255,255,.025); }
+
+  .mini-btn { padding: 2px 7px; font-size: 11px; }
+
+  /* ── Tabs ── */
+  .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--border); padding-bottom: 0; margin-bottom: 4px; }
+  .tab-btn {
+    padding: 6px 14px; border-radius: 4px 4px 0 0; margin-bottom: -1px;
+    border: 1px solid transparent; border-bottom: 2px solid transparent;
+    background: transparent; color: var(--muted); font-size: 12px;
+  }
+  .tab-btn:hover { color: var(--text); border-color: var(--border) var(--border) transparent; background: var(--card2); }
+  .tab-btn.active {
+    background: var(--card2); border-color: var(--border-hi) var(--border-hi) var(--card2);
+    color: var(--gold-hi); font-weight: 600;
+  }
+
+  /* ── Log box ── */
+  .log-box {
+    max-height: 380px; overflow-y: auto;
+    font-family: "Cascadia Code", Consolas, "SF Mono", monospace;
+    font-size: 11.5px; background: #060402; padding: 10px 12px;
+    border-radius: 4px; border: 1px solid var(--border); line-height: 1.65;
+  }
+  .log-box::-webkit-scrollbar { width: 6px; }
+  .log-box::-webkit-scrollbar-thumb { background: var(--border-hi); border-radius: 3px; }
   .hit { color: var(--text); }
   .dodge { color: var(--warn); }
-  .coop-line { color: #7dd3fc; }
+  .coop-line { color: var(--coop); }
+
+  /* ── Win-rate display ── */
+  .winrate-block { display: flex; align-items: center; gap: 20px; padding: 10px 0 8px; }
+  .winrate-num { font-size: 36px; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+  .winrate-bar-wrap { flex: 1; height: 7px; background: var(--card2); border: 1px solid var(--border); border-radius: 4px; overflow: hidden; min-width: 100px; }
+  .winrate-bar { height: 100%; border-radius: 4px; transition: width .4s ease; }
+  .winrate-bar.wr-good { background: var(--good); box-shadow: 0 0 8px rgba(78,173,120,.45); }
+  .winrate-bar.wr-bad  { background: var(--bad);  box-shadow: 0 0 8px rgba(212,80,64,.35); }
+
+  /* ── Bench table win-rate cell ── */
+  .bench-wr { font-weight: 700; font-variant-numeric: tabular-nums; }
+
+  /* ── Skills tab ── */
+  #skillsOut h4 { margin: 0 0 8px; color: var(--gold-hi); font-size: 13px; }
+
+  /* compat alias */
   .winrate-big { font-size: 28px; font-weight: 800; }
 </style>
 </head>
@@ -120,6 +220,47 @@ let INSPECT = { A: null, B: null };
 
 const deepCopy = (x) => JSON.parse(JSON.stringify(x));
 const pct = (v) => (v * 100).toFixed(2) + '%';
+const escapeHtml = value => String(value).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+function talentPool(team) {
+  const pool = {crit:0, guard:0, heal:0, universal:0, total:Math.min(30, team.slots.length)};
+  for (const slot of team.slots.slice(0, pool.total)) {
+    const genre = CATALOG.mercenaries.find(m => m.id === Number(slot.id))?.genre;
+    pool[({1:'crit',2:'heal',3:'guard'})[genre] || 'universal']++;
+  }
+  return pool;
+}
+
+function setBattleV2(side, enabled) {
+  if (enabled) STATE[side].battle_v2_talents = {rulesVersion:CATALOG.battle_v2_talents.rulesVersion, pool:talentPool(STATE[side]), ranks:{}};
+  else delete STATE[side].battle_v2_talents;
+  renderTeamEditor(side);
+  inspectSide(side);
+}
+
+function setTalent(side, id, rank) {
+  const talents = STATE[side].battle_v2_talents;
+  if (!talents) return;
+  if (rank) talents.ranks[id] = rank;
+  else delete talents.ranks[id];
+  inspectSide(side);
+}
+
+function changeBuild(side) {
+  // A recorded live panel is only valid for the original roster/equipment.
+  delete STATE[side].stats_override;
+  inspectSide(side);
+}
+
+function talentEditor(side, team) {
+  const talents = team.battle_v2_talents;
+  const catalog = CATALOG.battle_v2_talents;
+  return `<div class="row"><label><input type="checkbox" ${talents ? 'checked' : ''} onchange="setBattleV2('${side}',this.checked)"> Battle V2 天赋</label><span class="sub">任一方启用后，整局使用 Battle V2；结果为本地模拟。</span></div>
+    ${talents ? `<div id="talentStatus${side}" class="sub"></div><details><summary>查看 / 修改天赋配点（更换佣兵后配点重置）</summary>
+      ${['crit','guard','heal','hybrid'].map(branch => `<div style="margin:8px 0"><strong>${({crit:'暴击系',guard:'防王系',heal:'回复系',hybrid:'双系合修'})[branch]}</strong><div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:6px">
+        ${catalog.talents.filter(node => node.branch === branch).map(node => `<label title="${escapeHtml(node.description)}">${escapeHtml(node.name)} <input type="number" min="0" max="${node.maxRank}" value="${talents.ranks[node.id] || 0}" style="width:42px" onchange="setTalent('${side}','${node.id}',Number(this.value))">/${node.maxRank}</label>`).join('')}
+      </div></div>`).join('')}</details>` : ''}`;
+}
 
 async function api(url, body) {
   const opt = body ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) } : {};
@@ -173,13 +314,14 @@ function renderTeamEditor(side) {
     <div id="meta${side}" class="sub">计算中...</div>
     <div id="stats${side}" class="stats-grid"></div>
     <div class="row">
-      <label>宿命武器: <select onchange="STATE['${side}'].weapon_id=Number(this.value); inspectSide('${side}')">${weaponOpts}</select></label>
+      <label>宿命武器: <select onchange="STATE['${side}'].weapon_id=Number(this.value); changeBuild('${side}')">${weaponOpts}</select></label>
     </div>
     <div class="row">
       <span>符文:</span>
       ${team.runes.map((r, idx) => `<span style="display:inline-flex;gap:2px;align-items:center"><select style="width:118px" onchange="setRune('${side}',${idx},Number(this.value),${runeLv(r)})">${runeOpts(r)}</select><input type="number" min="1" max="20" value="${runeLv(r)}" style="width:44px" title="符文等级" onchange="setRune('${side}',${idx},${runeId(r)},Number(this.value))" /></span>`).join('')}
       <button class="mini-btn" onclick="fillSameRune('${side}')">一键5同(取槽1)</button>
     </div>
+    ${talentEditor(side, team)}
     <div class="slots-wrap">
       <table>
         <thead><tr><th style="width:36px">#</th><th>佣兵 (名称/ID)</th><th style="width:82px">突破洗练</th><th style="width:66px">调序</th></tr></thead>
@@ -193,7 +335,7 @@ function renderTeamEditor(side) {
               </td>
               <td>
                 ${sl.id == 99000001 ? '<span class="sub">主角无</span>' : `
-                  <select onchange="STATE['${side}'].slots[${i}].wash=this.value; inspectSide('${side}')">
+                  <select onchange="STATE['${side}'].slots[${i}].wash=this.value; changeBuild('${side}')">
                     <option value="authority" ${sl.wash==='authority'?'selected':''}>王者</option>
                     <option value="speed" ${sl.wash==='speed'?'selected':''}>先攻</option>
                     <option value="defense" ${sl.wash==='defense'?'selected':''}>防御</option>
@@ -235,6 +377,9 @@ function fillSameRune(side) {
 function updateSlotId(side, idx, val) {
   const num = Number(val);
   STATE[side].slots[idx].id = Number.isNaN(num) ? val : num;
+  delete STATE[side].stats_override;
+  if (STATE[side].battle_v2_talents) STATE[side].battle_v2_talents = {
+    rulesVersion:CATALOG.battle_v2_talents.rulesVersion, pool:talentPool(STATE[side]), ranks:{}};
   inspectSide(side).then(() => {
     const info = INSPECT[side];
     if (info && info.slots[idx]) {
@@ -242,6 +387,8 @@ function updateSlotId(side, idx, val) {
       STATE[side].slots[idx].name = info.slots[idx].name;
       const sp = document.getElementById(`slotName${side}_${idx}`);
       if (sp) sp.textContent = info.slots[idx].name;
+      renderTeamEditor(side);
+      inspectSide(side);
     }
   });
 }
@@ -260,15 +407,21 @@ async function inspectSide(side) {
   try {
     const info = await api('/api/inspect', { team: STATE[side], mode });
     INSPECT[side] = info;
+    const talentStatus = document.getElementById('talentStatus' + side);
+    if (talentStatus && info.battle_v2_talents) {
+      const t = info.battle_v2_talents, names = CATALOG.battle_v2_talents.talents;
+      talentStatus.textContent = `已投入 ${t.used}/${t.pool.total} 点；点池：暴击 ${t.pool.crit} / 防王 ${t.pool.guard} / 回复 ${t.pool.heal} / 通用 ${t.pool.universal}。 ` +
+        Object.entries(t.ranks).filter(([,rank]) => rank).map(([id,rank]) => `${names.find(n => n.id === id)?.name || id} ${rank}`).join(' · ');
+    }
     const ar = info.after_rune_stats;
     const bs = info.base_stats;
     const db = info.enemy_rune_debuff;
     document.getElementById('stats' + side).innerHTML = `
-      <div class="stat-box"><div class="k">总战力</div><div class="v">${(info.max_bp/10000).toFixed(1)}万</div></div>
-      <div class="stat-box"><div class="k">先攻 (含符文)</div><div class="v">${ar.speed} <span class="sub">(${bs.speed})</span></div></div>
-      <div class="stat-box"><div class="k">防御 (含符文)</div><div class="v">${ar.defense} <span class="sub">(${bs.defense})</span></div></div>
-      <div class="stat-box"><div class="k">闪避 (含符文)</div><div class="v">${ar.dodge} <span class="sub">(${bs.dodge})</span></div></div>
-      <div class="stat-box"><div class="k">王者 (含符文)</div><div class="v">${ar.authority} <span class="sub">(${bs.authority})</span></div></div>
+      <div class="stat-box" data-stat="bp"><div class="k">总战力</div><div class="v">${(info.max_bp/10000).toFixed(1)}万</div></div>
+      <div class="stat-box" data-stat="speed"><div class="k">先攻</div><div class="v">${ar.speed} <span class="sub" title="基础值">${bs.speed}</span></div></div>
+      <div class="stat-box" data-stat="defense"><div class="k">防御</div><div class="v">${ar.defense} <span class="sub">${bs.defense}</span></div></div>
+      <div class="stat-box" data-stat="dodge"><div class="k">闪避</div><div class="v">${ar.dodge} <span class="sub">${bs.dodge}</span></div></div>
+      <div class="stat-box" data-stat="authority"><div class="k">王者</div><div class="v">${ar.authority} <span class="sub">${bs.authority}</span></div></div>
     `;
     const violHtml = info.violations.length
       ? `<span class="badge err">违规: ${info.violations.join('; ')}</span>`
@@ -321,13 +474,22 @@ async function runVs() {
   const runs_each = Number(document.getElementById('runsInput').value) || 300;
   const res = await api('/api/vs', { team_a: STATE.A, team_b: STATE.B, runs_each, mode });
   const clr = res.winrate >= 0.5 ? 'var(--good)' : 'var(--bad)';
+  const barCls = res.winrate >= 0.5 ? 'wr-good' : 'wr-bad';
+  const barW = Math.round(res.winrate * 100);
   out.innerHTML = `
-    <div class="row" style="gap:24px">
-      <div><div class="sub">阵容 A 综合胜率 (${res.total}场对称)</div><div class="winrate-big" style="color:${clr}">${pct(res.winrate)}</div></div>
+    <div class="winrate-block">
       <div>
-        <div><b>${STATE.A.name}</b> vs <b>${STATE.B.name}</b></div>
-        <div class="sub">总战绩: ${res.wins} 胜 / ${res.losses} 负 / ${res.draws} 平</div>
-        <div class="sub">A 在左侧: ${res.a_as_left.wins}W/${res.a_as_left.losses}L/${res.a_as_left.draws}D | A 在右侧: ${res.a_as_right.wins}W/${res.a_as_right.losses}L/${res.a_as_right.draws}D</div>
+        <div class="sub" style="margin-bottom:2px">阵容 A 综合胜率（${res.total} 场对称）</div>
+        <div class="winrate-num" style="color:${clr}">${pct(res.winrate)}</div>
+        <div class="winrate-bar-wrap" style="margin-top:6px">
+          <div class="winrate-bar ${barCls}" style="width:${barW}%"></div>
+        </div>
+      </div>
+      <div style="border-left:1px solid var(--border);padding-left:20px">
+        <div style="font-weight:600">${STATE.A.name} <span class="muted">vs</span> ${STATE.B.name}</div>
+        <div class="sub" style="margin-top:3px">${res.battle_engine === 'battle_v2' ? 'Battle V2 · 天赋已参与结算' : 'Legacy · 无天赋'} · 本地模拟</div>
+        <div class="sub">总战绩：${res.wins} 胜 / ${res.losses} 负 / ${res.draws} 平</div>
+        <div class="sub">A 在左：${res.a_as_left.wins}W/${res.a_as_left.losses}L/${res.a_as_left.draws}D &nbsp;|&nbsp; A 在右：${res.a_as_right.wins}W/${res.a_as_right.losses}L/${res.a_as_right.draws}D</div>
       </div>
     </div>`;
 }
@@ -342,8 +504,31 @@ async function runBench() {
   out.innerHTML = `
     <div class="row" style="gap:20px;margin-bottom:10px">
       <div><span class="sub">阵容 A 总均胜：</span><b style="font-size:18px;color:var(--good)">${pct(res.mean)}</b></div>
-      <div><span class="sub">最低胜率：</span><b style="font-size:18px;color:var(--warn)">${pct(res.min)}</b> <span class="sub">(vs ${res.min_vs})</span></div>
+      <div><span class="sub">最低胜率：</span><b style="font-size:18px;color:var(--warn)">${pct(res.min)}</b> <span class="sub">vs ${res.min_vs}</span></div>
     </div>
+    <table>
+      <thead><tr><th>对手</th><th>胜率（${runs_each*2} 场）</th><th style="width:120px">胜 · 负 · 平</th></tr></thead>
+      <tbody>
+        ${res.rows.map(r => {
+          const wr = r.winrate;
+          const col = wr >= 0.55 ? 'var(--good)' : wr >= 0.45 ? 'var(--warn)' : 'var(--bad)';
+          const barW = Math.round(wr * 100);
+          const barCls = wr >= 0.5 ? 'wr-good' : 'wr-bad';
+          return `<tr>
+            <td>${r.name}</td>
+            <td>
+              <div style="display:flex;align-items:center;gap:8px">
+                <span class="bench-wr" style="color:${col};min-width:48px">${pct(wr)}</span>
+                <div class="winrate-bar-wrap" style="flex:1;min-width:60px">
+                  <div class="winrate-bar ${barCls}" style="width:${barW}%"></div>
+                </div>
+              </div>
+            </td>
+            <td class="sub">${r.wins} · ${r.losses} · ${r.draws}</td>
+          </tr>`;
+        }).join('')}
+      </tbody>
+    </table>`;
     <table>
       <thead><tr><th>对手</th><th>胜率 (${runs_each*2}场)</th><th>胜 / 负 / 平</th></tr></thead>
       <tbody>
@@ -360,7 +545,7 @@ async function runTrace() {
   const seed = Number(document.getElementById('traceSeed').value) || 20261125;
   const first = document.getElementById('traceFirst').value || null;
   const tr = await api('/api/trace', { team_a: STATE.A, team_b: STATE.B, seed, mode, first });
-  const head = `胜者: ${tr.winner} | 总行动: ${tr.rounds} 回合\n` +
+  const head = `引擎: ${tr.battle_engine || 'legacy'}（本地模拟）\n胜者: ${tr.winner} | 总行动: ${tr.rounds} 回合\n` +
     `A 实战四维: 战力=${tr.a_effective.max_bp.toLocaleString()} 先=${tr.a_effective.speed} 防=${tr.a_effective.defense} 闪=${tr.a_effective.dodge} 王=${tr.a_effective.authority}\n` +
     `B 实战四维: 战力=${tr.b_effective.max_bp.toLocaleString()} 先=${tr.b_effective.speed} 防=${tr.b_effective.defense} 闪=${tr.b_effective.dodge} 王=${tr.b_effective.authority}\n` +
     `${'─'.repeat(84)}\n`;

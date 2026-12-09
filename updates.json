@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-01T12:08:22Z",
+  "updatedAt": "2026-12-09T13:24:59Z",
   "channels": {
     "official": {
       "version": "1.1.2",
@@ -25,6 +25,18 @@
       "notes": "feat(v1.1.2): kill-first daily mining optimization and schedule auto-close/cleanup fixes\r\n\r\n- Optimize post-depth daily auto-mining in src/mining_route.lua and src/automation.lua (kill-first pathing, reserveTnt gating, sealed nightmare skip when autoMiningTnt=false and golem=0)\r\n- Fix CloseFinishedSchedule so --scheduled-run, --checkin-run, and --harvest-run reliably auto-close after finishing tasks (with 10s idle fallback and manual-restore protection)\r\n- Default ScheduleBook background followups to opt-in (Version 3), auto-clean legacy silent default-on followups and dead-path orphan Windows scheduled tasks on startup, reconcile disabled tasks bidirectionally, fix StopQueueRequested/SyncScheduleSwitches traps, and add one-click \"关闭全部定时\"\r\n- Bump version to 1.1.2 across both editions and add tools/test_schedule_autoclose.ps1",
       "downloadUrl": "https://github.com/kk14344/Advt/releases/download/testpvp-v1.1.2/AandmAuto-TestPvP.exe",
       "releaseUrl": "https://github.com/kk14344/Advt/releases/tag/testpvp-v1.1.2"
+    },
+    "lowload": {
+      "version": "1.1.3",
+      "tag": "lowload-v1.1.3",
+      "fileName": "冒险与挖矿自动助手-低负载版.exe",
+      "assetName": "AandmAuto-LowLoad.exe",
+      "sha256": "ced1ce3772a57863bc0d0387f80d4231888e1b76d37a96c2351c02526aa7c316",
+      "size": 5843456,
+      "publishedAt": "2026-12-09T13:24:59Z",
+      "notes": "Merge remote-tracking branch 'origin/main'",
+      "downloadUrl": "https://github.com/kk14344/Advt/releases/download/lowload-v1.1.3/AandmAuto-LowLoad.exe",
+      "releaseUrl": "https://github.com/kk14344/Advt/releases/tag/lowload-v1.1.3"
     }
   },
   "mirrors": [

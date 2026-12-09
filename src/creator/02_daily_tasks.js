@@ -64,6 +64,7 @@
       assert(r.result !== undefined || /^(query_|check_)/.test(name), name + ' 回包缺少 result');
       if (r.result !== undefined && (accepted || ['success']).indexOf(r.result) < 0) { var rejected = new Error(name + ': ' + r.result); rejected.rejected = true; throw rejected; }
       if (keys) echo(r, body, keys);
+      if (typeof C.dismissBlockingPopups === 'function') C.dismissBlockingPopups();
       st.actions++; st.waitState = ''; return r;
     } finally { release(); }
   }
@@ -162,6 +163,7 @@
       if (C.audit) C.audit('in', st.operation, descriptor && descriptor.body || {}, r);
       var spent = bloodBefore - resource(2);
       if (C.spend && Number.isFinite(spent) && spent > 0 && !(C.hasGameplayObserver && C.hasGameplayObserver())) ['day', 'session', 'total'].forEach(function (key) { C.spend[key] = (C.spend[key] || 0) + spent; });
+      if (typeof C.dismissBlockingPopups === 'function') C.dismissBlockingPopups();
       st.actions++; st.waitState = ''; return r;
     } finally {
       if (typeof unsubscribe === 'function') unsubscribe();
@@ -217,7 +219,7 @@
       while (C.miningRuntime && C.miningRuntime.pending) await wait(st, '等待矿区在途操作结算', 0.15);
       var app = C.getApp();
       if (app && typeof app.nativeRosterContext === 'function') { st.context = await app.nativeRosterContext(); alive(st); }
-      var required = kind === 'daily' ? ['liveness', 'liveness_value_reward', 'tramcar', 'tramcar_buy_escort', 'tramcar_buy_rob', 'mining_quarry', 'cave_event', 'vanity_maze', 'vanity_pay', 'pvp_ladder_grouping', 'pvp_ladder_num', 'carnival_token', 'mercenary_exchange', 'resource', 'event', 'rune', 'rune_draw', 'rune_bag_buy', 'rune_exp'] : kind === 'rune' ? ['rune', 'rune_draw', 'rune_bag_buy', 'rune_exp'] : kind === 'mine' ? ['cultivation', 'mine'] : kind === 'destiny' ? ['weapon_star_upgrade'] : kind === 'workshop' ? ['mining_quarry'] : [];
+      var required = kind === 'daily' ? ['liveness', 'liveness_value_reward', 'tramcar', 'tramcar_buy_escort', 'tramcar_buy_rob', 'mining_quarry', 'cave_event', 'vanity_maze', 'vanity_pay', 'pvp_ladder_grouping', 'pvp_ladder_num', 'carnival_token', 'mercenary_exchange', 'resource', 'event', 'rune', 'rune_draw', 'rune_bag_buy', 'rune_exp'] : kind === 'rune' ? ['rune', 'rune_draw', 'rune_bag_buy', 'rune_exp'] : kind === 'mine' ? ['cultivation', 'mine'] : kind === 'destiny' ? ['weapon_star_upgrade'] : kind === 'workshop' ? ['mining_quarry'] : kind === 'push' ? ['adventure_maze', 'adventure_income', 'area_info', 'adventure_event', 'event'] : [];
       var until = Date.now() + 4000;
       if (C.getTable) {
         required.forEach(function (name) { C.getTable(name); });
@@ -434,17 +436,40 @@
         if (purchase.check && purchase.check()) { note(st, purchase.check()); return; }
         await plan(st, purchase);
       } else if (trip.status === 1 && times.escort_times.remain_escort > 0) {
-        if (rules && (C.cfg || {}).cartUpgradeMax === true && trip.tramcar_id < 4) {
-          await rpc(st, 'query_resource_list', {});
-          if (resource(2) >= 500 && times.escort_times.buy_specify_tramcar === 0) {
-            await plan(st, rules.refresh('specify'));
-            var upgraded = module('query_escort_info_ret'); assert(upgraded && upgraded.escort_info && upgraded.escort_info.tramcar_id === 4, '指定矿车未同步'); trip = upgraded.escort_info;
+        if (trip.tramcar_id < 1 || (rules && trip.auto_refresh_tramcar === 1 && trip.tramcar_id < 4)) {
+          if (trip.auto_refresh_tramcar !== 1) {
+            if (trip.tramcar_id < 1) skip('护送需要手动刷新矿车');
+          } else {
+            if (rules && typeof rules.refresh === 'function') await plan(st, rules.refresh('auto'));
+            else await rpc(st, 'escort_refresh_tramcar', { refresh_type: 'auto' }, ['refresh_type']);
+            info = await rpc(st, 'query_escort_info', {}); times = await rpc(st, 'query_escort_times', {});
+            assert(info.escort_info && times.escort_times, '护送快照不完整');
+            trip = info.escort_info;
           }
         }
-        if (trip.tramcar_id < 1) {
-          if (trip.auto_refresh_tramcar !== 1) skip('护送需要手动刷新矿车');
-          await rpc(st, 'escort_refresh_tramcar', { refresh_type: 'auto' }, ['refresh_type']);
+        if (rules && (C.cfg || {}).cartUpgradeMax === true && trip.tramcar_id < 4) {
+          var randomGuard = 0;
+          while (randomGuard++ < 4 && trip.tramcar_id < 4 && Number.isInteger(times.escort_times.refresh_tramcar) && times.escort_times.refresh_tramcar < 3) {
+            var prevRefresh = times.escort_times.refresh_tramcar;
+            await plan(st, rules.refresh('random'));
+            info = await rpc(st, 'query_escort_info', {}); times = await rpc(st, 'query_escort_times', {});
+            assert(info.escort_info && times.escort_times, '护送快照不完整');
+            trip = info.escort_info;
+            if (times.escort_times.refresh_tramcar <= prevRefresh) break;
+          }
+          if (trip.tramcar_id < 4) {
+            await rpc(st, 'query_resource_list', {});
+            if (resource(2) >= 500) {
+              await plan(st, rules.refresh('specify'));
+              info = await rpc(st, 'query_escort_info', {}); times = await rpc(st, 'query_escort_times', {});
+              assert(info.escort_info && info.escort_info.tramcar_id === 4 && times.escort_times, '指定矿车未同步');
+              trip = info.escort_info;
+            } else {
+              note(st, '血钻不足500，按当前' + trip.tramcar_id + '级矿车发车');
+            }
+          }
         }
+        if (trip.tramcar_id < 1) skip('护送需要手动刷新矿车');
         if (rules) await plan(st, rules.start()); else await rpc(st, 'escort_start', {});
       } else { st.cartReview = { pending: false, remaining: times.escort_times.remain_escort }; st.harvest.escort = { account: st.account, seconds: 0 }; return; }
       info = await rpc(st, 'query_escort_info', {}); times = await rpc(st, 'query_escort_times', {});
@@ -772,23 +797,79 @@
     }
     if (!challenged) skip('所选洞窟今天未开放或次数已用完');
   }
+  function campaignBudget() {
+    var limit = Number((C.cfg || {}).spendBudget);
+    if (!(Number.isFinite(limit) && limit >= 0)) return Infinity;
+    return Math.max(0, limit - (typeof C.spendTotal === 'function' ? C.spendTotal() : 0));
+  }
+  function pickCampaignLevel(list, tNow) {
+    var available = (list || []).filter(function (lv) { return lv && ['new', 'open'].indexOf(lv.status) >= 0; });
+    if (!available.length) return { target: null, minCd: 0 };
+    var readyNew = available.filter(function (lv) { return lv.status === 'new' && Number(lv.next_battle_time || 0) <= tNow; }).sort(function (a, b) { return b.level_id - a.level_id; });
+    if (readyNew.length) return { target: readyNew[0], minCd: 0 };
+    var readyOpen = available.filter(function (lv) { return lv.status === 'open' && Number(lv.next_battle_time || 0) <= tNow; }).sort(function (a, b) { return b.level_id - a.level_id; });
+    if (readyOpen.length) return { target: readyOpen[0], minCd: 0 };
+    var minCd = available.reduce(function (best, lv) {
+      var t = Number(lv.next_battle_time || 0);
+      return t < best ? t : best;
+    }, Infinity);
+    return { target: null, minCd: minCd };
+  }
   async function campaign(st) {
     var rules = rule('CampaignRules'); if (!rules) skip('合战规则未加载');
     await plan(st, rules.query());
     var info = module('query_campaign_info_ret');
     assert(info, '合战状态未同步');
     var gate = rules.gate(); if (gate) skip(gate);
+    if (typeof rules.detail === 'function' && typeof rules.overtime === 'function' && typeof rules.buy === 'function') {
+      await plan(st, rules.detail('overtime'));
+      for (var bi = 0; bi < 20; bi++) {
+        var ot = rules.overtime();
+        if (!ot || !(ot.left > 0)) break;
+        await rpc(st, 'query_resource_list', {});
+        if (resource(2) < ot.cost || campaignBudget() < ot.cost) { note(st, '合战增援次数未买满：血钻或预算不足'); break; }
+        var buyPlan = rules.buy();
+        if (buyPlan.check && buyPlan.check()) break;
+        var beforeLeft = ot.left, beforeCh = info.challenge_num;
+        await plan(st, buyPlan);
+        info = await rpc(st, 'query_campaign_info', {});
+        assert(info && info.challenge_num >= beforeCh, '合战增援次数未同步');
+        var nextOt = rules.overtime();
+        if (!nextOt || nextOt.left >= beforeLeft) break;
+      }
+    }
     if (!(info.challenge_num > 0)) skip('合战没有剩余挑战次数');
-    var levels = await rpc(st, 'query_campaign_level', { campaign_id: info.cur_campaign_id });
-    assert(Array.isArray(levels.level_info_list), '合战关卡列表未同步');
-    var fought = 0;
-    for (var i = 0; i < levels.level_info_list.length && info.challenge_num > 0; i++) {
-      var lv = levels.level_info_list[i]; if (['open', 'new'].indexOf(lv.status) < 0 || Number(lv.next_battle_time) > now()) continue;
-      var before = info.challenge_num;
+    var fought = 0, cdDeadline = Date.now() + 20000;
+    while (info.challenge_num > 0) {
+      var levels = await rpc(st, 'query_campaign_level', { campaign_id: info.cur_campaign_id });
+      assert(Array.isArray(levels.level_info_list), '合战关卡列表未同步');
+      var pick = pickCampaignLevel(levels.level_info_list, now());
+      if (!pick.target) {
+        if (pick.minCd > 0 && pick.minCd - now() <= 15 && Date.now() < cdDeadline) {
+          await wait(st, '合战关卡冷却中', 1);
+          continue;
+        }
+        break;
+      }
+      var lv = pick.target, before = info.challenge_num;
       var battle = rules.fight ? await plan(st, rules.fight(lv.level_id)) : await rpc(st, 'battle_campaign', { level_id: lv.level_id });
       assert(typeof battle.is_winner === 'boolean', '合战胜负缺失');
       var next = await rpc(st, 'query_campaign_info', {});
-      assert(next.cur_campaign_id === info.cur_campaign_id && next.challenge_num < before, '合战赛季或挑战次数未同步'); info = next; fought++;
+      assert(next.cur_campaign_id === info.cur_campaign_id && next.challenge_num < before, '合战赛季或挑战次数未同步');
+      info = next; fought++;
+    }
+    if (typeof rules.detail === 'function' && typeof rules.buffs === 'function' && typeof rules.buff === 'function') {
+      await plan(st, rules.detail('buffs'));
+      for (var ci = 0; ci < 20; ci++) {
+        info = await rpc(st, 'query_campaign_info', {});
+        var rowsList = rules.buffs().rows || [], scoreBuff = rowsList.find(function (b) { return Number(b.type) === 6; });
+        if (!scoreBuff || !(Number(scoreBuff.req_exp) > 0) || Number(info.exp) < Number(scoreBuff.req_exp)) break;
+        var prevExp = Number(info.exp), buffPlan = rules.buff(6);
+        if (buffPlan.check && buffPlan.check()) break;
+        await plan(st, buffPlan);
+        info = await rpc(st, 'query_campaign_info', {});
+        if (!(Number(info.exp) < prevExp)) break;
+      }
     }
     if (!fought) skip('合战当前没有开放且冷却结束的关卡');
   }

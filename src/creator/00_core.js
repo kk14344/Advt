@@ -1,7 +1,7 @@
 (function () {
   'use strict';
   var C = window.__MWA_CREATOR = window.__MWA_CREATOR || {};
-  C.VERSION = '1.1.3';
+  C.VERSION = '1.1.4';
   C.ops = C.ops || {};
   C.tickHandlers = C.tickHandlers || [];
   C.logs = C.logs || []; C.logSeq = C.logSeq || 0; C.logEpoch = C.logEpoch || (Date.now() % 2147483646 + 1);
@@ -332,6 +332,8 @@
     OriginalExplorationLoot: '探险战利品',
     OriginalAdventureQuickReward: '探险扫荡奖励',
     OriginalHotRewards: '招募结果',
+    OriginalTramcarClaim: '护送领取',
+    OriginalMineClaim: '矿山领取',
     // The mining golem sheet ("魔像LV30 / 开始战斗"). The assistant already
     // issued prepareMonster + solveMonster for the same event, so confirming
     // it here would submit a second paid dig_block. Close it instead.
@@ -437,11 +439,28 @@
         }
       }
     }
+    var mvs = C.findComponents('MiningView');
+    for (var mi = 0; mi < mvs.length; mi++) {
+      if (mvs[mi] && Array.isArray(mvs[mi].randomResults) && mvs[mi].randomResults.length) {
+        mvs[mi].randomResults.length = 0;
+      }
+    }
+    var roster = C.getRoster && C.getRoster(), player = C.getPlayer && C.getPlayer();
+    [player && player.miningResults, roster && roster.port && roster.port.miningResults].forEach(function (inbox) {
+      if (!inbox) return;
+      if (typeof inbox.peek === 'function' && typeof inbox.shift === 'function') {
+        var guard = 0;
+        while (guard++ < 128 && inbox.peek()) inbox.shift();
+      }
+      if (Array.isArray(inbox.queue) && inbox.queue.length) inbox.queue.length = 0;
+    });
     var encounters = C.findComponents('MiningEncounterView');
     for (var j = 0; j < encounters.length; j++) {
       var ev = encounters[j];
       if (!ev || !ev.node || ev.node.__mwaClosing) continue;
-      if (ev.result || ev.ongoing) {
+      // dismissBlockingPopups only runs when automation owns the surface, so
+      // close pending encounter modals as well instead of letting them freeze input.
+      if (ev.result || ev.ongoing || C.isAutomationOverlayActive()) {
         ev.node.__mwaClosing = true;
         ev.node.active = false;
         if (typeof ev.node.destroy === 'function') ev.node.destroy();
@@ -493,13 +512,56 @@
   // block the map. Suppress it while automation owns the surface.
   function miningViewHooks() {
     var m = C.mod('MiningView'), proto = m && m.MiningView && m.MiningView.prototype;
-    if (!proto || proto.__mwaOpenEvent || typeof proto.openEvent !== 'function') return;
-    var openEvent = proto.openEvent;
-    proto.__mwaOpenEvent = openEvent;
-    proto.openEvent = function () {
-      if (C.isAutomationOverlayActive()) return Promise.resolve();
-      return openEvent.apply(this, arguments);
-    };
+    if (!proto) return;
+    if (!proto.__mwaOpenEvent && typeof proto.openEvent === 'function') {
+      var openEvent = proto.openEvent;
+      proto.__mwaOpenEvent = openEvent;
+      proto.openEvent = function () {
+        if (C.isAutomationOverlayActive()) return Promise.resolve();
+        return openEvent.apply(this, arguments);
+      };
+    }
+    if (!proto.__mwaShowEncounter && typeof proto.showEncounter === 'function') {
+      var showEncounter = proto.showEncounter;
+      proto.__mwaShowEncounter = showEncounter;
+      proto.showEncounter = function () {
+        if (C.isAutomationOverlayActive()) return;
+        return showEncounter.apply(this, arguments);
+      };
+    }
+  }
+  function popupSuppressionHooks() {
+    var escortMod = C.mod('EscortView'), escortProto = escortMod && escortMod.EscortView && escortMod.EscortView.prototype;
+    if (escortProto && !escortProto.__mwaClaimPanel && typeof escortProto.claimPanel === 'function') {
+      var claimPanel = escortProto.claimPanel;
+      escortProto.__mwaClaimPanel = claimPanel;
+      escortProto.claimPanel = function () {
+        if (C.isAutomationOverlayActive()) return Promise.resolve();
+        return claimPanel.apply(this, arguments);
+      };
+    }
+    var advMod = C.mod('AdventureView'), advProto = advMod && advMod.AdventureView && advMod.AdventureView.prototype;
+    if (advProto && !advProto.__mwaLoot && typeof advProto.loot === 'function') {
+      var loot = advProto.loot;
+      advProto.__mwaLoot = loot;
+      advProto.loot = function () {
+        if (C.isAutomationOverlayActive()) return Promise.resolve();
+        return loot.apply(this, arguments);
+      };
+    }
+    var mailRewardMod = C.mod('MailRewardView');
+    if (mailRewardMod) {
+      ['showMailRewards', 'showVanityPointReward'].forEach(function (fnName) {
+        var orig = mailRewardMod[fnName];
+        if (typeof orig !== 'function' || orig.__mwaWrapped) return;
+        var wrapped = function () {
+          if (C.isAutomationOverlayActive()) return Promise.resolve();
+          return orig.apply(this, arguments);
+        };
+        wrapped.__mwaWrapped = orig;
+        try { mailRewardMod[fnName] = wrapped; } catch (_) {}
+      });
+    }
   }
   function battleHooks() {
     var m = C.mod('BattleView'), proto = m && m.BattleView && m.BattleView.prototype;
@@ -523,6 +585,7 @@
     if (!C.ensureReady()) return;
     battleHooks();
     miningViewHooks();
+    popupSuppressionHooks();
     C.dismissBlockingPopups();
     C.recoverUiInteraction();
     C.tickHandlers.forEach(function (handler) { try { var result = handler(); if (result && result.catch) result.catch(function (e) { C.lastError = String(e); C.log(C.lastError); }); } catch (e) { C.lastError = String(e); C.log(C.lastError); } });

@@ -37,13 +37,13 @@ def build_edition(edition: str, lua_only: bool = False, output_dir=None):
     js = '\n'.join(parts)
 
     if test_pvp:
-        js = re.sub(re.escape('1.1.3') + r'(?![-\w.])', '1.1.3-testpvp', js)
-        if 'creator-3.8.8' not in js or '1.1.3-testpvp' not in js:
+        js = re.sub(re.escape('1.1.4') + r'(?![-\w.])', '1.1.4-testpvp', js)
+        if 'creator-3.8.8' not in js or '1.1.4-testpvp' not in js:
             raise SystemExit('Creator backend/version marker missing')
         inject_path = output_dir / 'AandmAuto.testpvp.inject.js'
     elif low_load:
         for old, new in [
-            ("C.VERSION = '1.1.3';", "C.VERSION = '1.1.3-lowload';"),
+            ("C.VERSION = '1.1.4';", "C.VERSION = '1.1.4-lowload';"),
             ('var CORE_TICK_INTERVAL_MS = 20;', 'var CORE_TICK_INTERVAL_MS = 120;'),
             ('var BATTLE_SKIP_INTERVAL_MS = 16;', 'var BATTLE_SKIP_INTERVAL_MS = 50;'),
             ('var MINING_ACTION_INTERVAL_MS = 30;', 'var MINING_ACTION_INTERVAL_MS = 800;'),
@@ -52,13 +52,13 @@ def build_edition(edition: str, lua_only: bool = False, output_dir=None):
             if old not in js:
                 raise SystemExit(f'Missing low-load Creator patch target: {old}')
             js = js.replace(old, new, 1)
-        if 'creator-3.8.8' not in js or '1.1.3-lowload' not in js:
+        if 'creator-3.8.8' not in js or '1.1.4-lowload' not in js:
             raise SystemExit('Creator backend/version marker missing')
         if 'pvp_deploy_start' in js or 'BattleV2TalentCatalog' in js:
             raise SystemExit('Official-only Creator payload contains PvP tools')
         inject_path = output_dir / 'AandmAuto.lowload.inject.js'
     else:
-        if 'creator-3.8.8' not in js or "C.VERSION = '1.1.3'" not in js:
+        if 'creator-3.8.8' not in js or "C.VERSION = '1.1.4'" not in js:
             raise SystemExit('Creator backend/version marker missing')
         if 'pvp_deploy_start' in js or 'BattleV2TalentCatalog' in js:
             raise SystemExit('Official Creator payload contains PvP tools')

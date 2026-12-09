@@ -60,7 +60,7 @@ function Verify-One([string]$ed){
         if(-not $injectText.Contains($marker)){throw ('Creator resource missing ('+$ed+'): '+$marker)}
     }
     if($ed -eq 'testpvp'){
-        if(-not $injectText.Contains('1.1.3-testpvp')){throw 'Creator testpvp version missing'}
+        if(-not $injectText.Contains('1.1.4-testpvp')){throw 'Creator testpvp version missing'}
         if(-not $injectText.Contains('pvp_deploy_start')){throw 'Creator testpvp tools missing'}
         $stream=$assembly.GetManifestResourceStream('AandmAuto.presets.json')
         if($null -eq $stream){throw 'Missing embedded PvP presets'}
@@ -70,7 +70,7 @@ function Verify-One([string]$ed){
         $checks['presets']=Get-Sha256 $actual
         if($checks['presets'] -ne (Get-Sha256 ([IO.File]::ReadAllBytes((Join-Path $taskRoot 'pvp-simulator\presets.json'))))){throw 'PvP presets SHA-256 mismatch'}
     }elseif($ed -eq 'lowload'){
-        foreach($marker in @('1.1.3-lowload','CORE_TICK_INTERVAL_MS = 120','BATTLE_SKIP_INTERVAL_MS = 50','MINING_ACTION_INTERVAL_MS = 800','TASK_STEP_DELAY_SEC = 0.45')){
+        foreach($marker in @('1.1.4-lowload','CORE_TICK_INTERVAL_MS = 120','BATTLE_SKIP_INTERVAL_MS = 50','MINING_ACTION_INTERVAL_MS = 800','TASK_STEP_DELAY_SEC = 0.45')){
             if(-not $injectText.Contains($marker)){throw ('Creator low-load marker missing: '+$marker)}
         }
         foreach($marker in @('pvp_deploy_start','BattleV2TalentCatalog')){

@@ -213,7 +213,7 @@ test('default native rules are reproducible repository fixtures', () => {
   assert.equal(source.metadata.modules.length, 17);
 });
 test('bridge identity, ready and exact C# snapshot DTO', () => {
-  const r = runtime(), a = r.api; assert.equal(a.version, '1.1.3'); assert.equal(a.backend, 'creator-3.8.8'); assert.equal(a.ready(), true);
+  const r = runtime(), a = r.api; assert.equal(a.version, '1.1.4'); assert.equal(a.backend, 'creator-3.8.8'); assert.equal(a.ready(), true);
   const s = a.snapshot(); for (const key of ['ready', 'backend', 'enabled', 'status', 'detail', 'stats', 'mining', 'mine', 'miningStats', 'miningWait', 'miningRoute', 'dailyReview', 'guildBossDone', 'encounterClearDays', 'spendTotal', 'auditSeq', 'logs', 'logSeq', 'logEpoch', 'allLogs', 'cfg', 'appCfg']) assert.ok(key in s, 'missing DTO ' + key);
   eq(Object.keys(s.stats).sort(), ['boss', 'chest', 'dig', 'golem', 'lose', 'mine', 'win']); assert.doesNotThrow(() => JSON.stringify(s));
   r.mount(false); assert.equal(a.ready(), false); assert.equal(a.start().ok, false);
@@ -410,9 +410,9 @@ test('Official resource table names mining stats without resource_info', () => {
   const r = runtime(); r.tables.set('resource', [{ ID: 7, name: 'copper' }]); r.C.miningRuntime.resources = { 7: 3 };
   eq(r.C.miningStats().list, [{ id: 7, num: 3, name: 'copper' }]);
 });
-test('Official Creator module set excludes PvP tools and keeps version 1.1.3', () => {
+test('Official Creator module set excludes PvP tools and keeps version 1.1.4', () => {
   const r = runtime();
-  assert.equal(r.api.version, '1.1.3'); assert.equal('pvp_deploy_start' in r.C.ops, false); assert.equal(typeof r.C.ops.daily_step, 'function');
+  assert.equal(r.api.version, '1.1.4'); assert.equal('pvp_deploy_start' in r.C.ops, false); assert.equal(typeof r.C.ops.daily_step, 'function');
 });
 
 export function dailyFixture(extra = {}) {
@@ -1068,18 +1068,59 @@ test('blocking reward popups and MiningView.playing state auto-close/recover dur
   assert.equal(r.C.dismissBlockingPopups(), 0);
   r.C.recoverUiInteraction();
   assert.equal(miningComp.playing, true);
-  // Active automation: closes reward/result popups and restores MiningView map/district without killing OriginalPrompt or pending choice.
+  // Active automation: closes reward/result AND pending encounter popups, drains
+  // encounter/inbox queues, and suppresses popup entry hooks without killing
+  // OriginalPrompt, while leaving manual UI hooks untouched when idle.
   r.C.cfg.enabled = true;
   r.C.tickOnce();
   assert.ok(destroyed.includes('MailOriginalRewards'));
   assert.ok(destroyed.includes('OriginalRecycleOutcome'));
   assert.ok(destroyed.includes('OriginalHotRewards'));
   assert.equal(encResNode.active, false);
-  assert.equal(encPendingNode.active, true);
+  assert.equal(encPendingNode.active, false);
   assert.ok(!destroyed.includes('OriginalPrompt'));
   assert.equal(miningComp.playing, false);
   assert.equal(mapNode.active, true);
   assert.equal(districtNode.active, true);
+});
+test('daily and mining popup hooks suppress modals during active automation only', async () => {
+  const r = runtime();
+  let encounterShown = 0, claimShown = 0, lootShown = 0, mailRewardShown = 0;
+  const mailMod = { showMailRewards() { mailRewardShown++; return Promise.resolve('manual'); }, showVanityPointReward() { mailRewardShown++; return Promise.resolve('manual'); } };
+  function MV() {} MV.prototype.openEvent = () => Promise.resolve(); MV.prototype.showEncounter = () => { encounterShown++; };
+  function EV() {} EV.prototype.claimPanel = () => { claimShown++; return Promise.resolve('manual'); };
+  function AV() {} AV.prototype.loot = () => { lootShown++; return Promise.resolve('manual'); };
+  r.modules.set('MailRewardView', mailMod);
+  r.modules.set('MiningView', { MiningView: MV });
+  r.modules.set('EscortView', { EscortView: EV });
+  r.modules.set('AdventureView', { AdventureView: AV });
+  const tramNode = { name: 'OriginalTramcarClaim', active: true, children: [], destroy() { this.active = false; } };
+  const mineNode = { name: 'OriginalMineClaim', active: true, children: [], destroy() { this.active = false; } };
+  const mvComp = Object.assign(new MV(), { randomResults: [{ event: { id: 1 } }], getChildByName: () => null });
+  r.player.miningResults = { queue: [{ event: { id: 2 } }], peek() { return this.queue[0]; }, shift() { return this.queue.shift(); } };
+  r.cc.director = { getScene: () => ({ name: 'Scene', active: true, children: [tramNode, mineNode] }) };
+  r.cc.isValid = n => !!n;
+  r.C.findComponents = name => name === 'CreatorGameApp' ? [r.app] : name === 'MiningView' ? [mvComp] : [];
+  // Idle manual mode: hooks pass through and nodes are preserved.
+  r.C.cfg.enabled = false; r.C.taskActive = false; r.C.popupAutoCloseUntil = 0;
+  r.C.tickOnce();
+  mvComp.showEncounter();
+  await new EV().claimPanel();
+  await new AV().loot();
+  await mailMod.showMailRewards();
+  assert.equal(encounterShown, 1); assert.equal(claimShown, 1); assert.equal(lootShown, 1); assert.equal(mailRewardShown, 1);
+  assert.equal(tramNode.active, true); assert.equal(mineNode.active, true);
+  // Active daily task mode: suppresses all modal triggers, destroys tramcar/mine claim nodes, drains queues.
+  r.C.taskActive = true;
+  r.C.tickOnce();
+  mvComp.showEncounter();
+  await new EV().claimPanel();
+  await new AV().loot();
+  await mailMod.showMailRewards();
+  assert.equal(encounterShown, 1); assert.equal(claimShown, 1); assert.equal(lootShown, 1); assert.equal(mailRewardShown, 1);
+  assert.equal(tramNode.active, false); assert.equal(mineNode.active, false);
+  assert.equal(mvComp.randomResults.length, 0);
+  assert.equal(r.player.miningResults.queue.length, 0);
 });
 test('dailyRewards handles omitted empty receive_list from live server without aborting daily', async () => {
   const r = runtime();
@@ -1476,6 +1517,201 @@ test('exploration avoids slow >1s non-gem ores when instant-dig blocks can still
   r.C.tickOnce(); await flush(); await r.clock.advance(40);
   r.C.tickOnce(); await flush(); await r.until(() => r.calls('dig_block').length === 1 && !r.C.miningRuntime.pending);
   eq(r.calls('dig_block')[0].body.position, { x: 3, y: 36 });
+});
+test('escort cartUpgradeMax uses auto sync, free random refreshes, and repeatable specify on 2nd+ trips, with safe <500 diamond fallback', async () => {
+  const r = dailyFixture();
+  r.C.cfg.cartUpgradeMax = true;
+  for (const key of ['tramcar', 'tramcar_buy_escort', 'tramcar_buy_rob']) r.tables.set(key, [{ ID: 1 }]);
+  r.resources.set('blood_diamond', 500);
+  const trip = { status: 1, tramcar_id: 0, auto_refresh_tramcar: 1, escort_beg_time: 0, escort_end_time: 0 };
+  const times = { remain_escort: 1, buy_escort: 0, refresh_tramcar: 2, buy_specify_tramcar: 1 };
+  const descriptor = (name, body = {}, readonly = false) => ({ id: name, name, body, readonly });
+  r.modules.set('EscortRules', {
+    EscortRules: class {
+      query() { return descriptor('query_escort_info', {}, true); }
+      refresh(type) { return descriptor('escort_refresh_tramcar', { refresh_type: type }); }
+      start() { return descriptor('escort_start', {}); }
+    }
+  });
+  const sync = () => { r.set('query_escort_info', { escort_info: trip }); r.set('query_escort_times', { escort_times: times }); };
+  sync();
+  r.on('escort_refresh_tramcar', ({ refresh_type }) => {
+    if (refresh_type === 'auto') { trip.tramcar_id = 1; trip.auto_refresh_tramcar = 0; }
+    else if (refresh_type === 'random') { trip.tramcar_id = 2; times.refresh_tramcar++; }
+    else if (refresh_type === 'specify') { trip.tramcar_id = 4; times.buy_specify_tramcar++; r.resources.set('blood_diamond', r.resources.get('blood_diamond') - 500); }
+    sync();
+    return { result: 'success', refresh_type, tramcar_id: trip.tramcar_id };
+  });
+  r.on('escort_start', () => { trip.status = 2; trip.escort_end_time = r.session.now() + 300; times.remain_escort--; sync(); return { result: 'success', escort_info: trip }; });
+  await task(r, 'escort_followup');
+  eq(r.calls('escort_refresh_tramcar').map(c => c.body.refresh_type), ['auto', 'random', 'specify']);
+  assert.equal(trip.tramcar_id, 4);
+  assert.equal(r.calls('escort_start').length, 1);
+
+  // Insufficient blood diamonds (<500) after free refreshes logs a note and launches the current tier instead of failing.
+  const r2 = dailyFixture();
+  r2.C.cfg.cartUpgradeMax = true;
+  for (const key of ['tramcar', 'tramcar_buy_escort', 'tramcar_buy_rob']) r2.tables.set(key, [{ ID: 1 }]);
+  r2.resources.set('blood_diamond', 100);
+  const t2 = { status: 1, tramcar_id: 2, auto_refresh_tramcar: 0, escort_beg_time: 0, escort_end_time: 0 };
+  const tm2 = { remain_escort: 1, buy_escort: 0, refresh_tramcar: 3, buy_specify_tramcar: 1 };
+  r2.modules.set('EscortRules', {
+    EscortRules: class {
+      query() { return descriptor('query_escort_info', {}, true); }
+      refresh(type) { return descriptor('escort_refresh_tramcar', { refresh_type: type }); }
+      start() { return descriptor('escort_start', {}); }
+    }
+  });
+  r2.set('query_escort_info', { escort_info: t2 }); r2.set('query_escort_times', { escort_times: tm2 });
+  r2.on('escort_start', () => { t2.status = 2; t2.escort_end_time = r2.session.now() + 300; tm2.remain_escort--; r2.set('query_escort_info', { escort_info: t2 }); return { result: 'success', escort_info: t2 }; });
+  const out2 = await task(r2, 'escort_followup');
+  assert.equal(r2.calls('escort_refresh_tramcar').length, 0);
+  assert.equal(r2.calls('escort_start').length, 1);
+  assert.match(out2.message, /血钻不足500/);
+});
+test('campaign buys overtime, targets new > highest ready open stage, and converts exp to score', async () => {
+  const r = dailyFixture();
+  r.resources.set('blood_diamond', 200);
+  const campaign = { cur_campaign_id: 9, challenge_num: 1, exp: 0, score: 0, end_time: r.session.now() + 1200 };
+  const ot = { cost: 50, amount: 1, left: 1 };
+  let buffReq = 100;
+  const levels = [
+    { level_id: 1, status: 'open', next_battle_time: 0 },
+    { level_id: 12, status: 'open', next_battle_time: 0 },
+    { level_id: 13, status: 'new', next_battle_time: 0 },
+    { level_id: 14, status: 'open', next_battle_time: r.session.now() + 300 }
+  ];
+  const d = (name, body = {}, readonly = false) => ({ id: name, name, body, readonly });
+  r.modules.set('CampaignRules', {
+    CampaignRules: class {
+      query() { return d('query_campaign_info', {}, true); }
+      gate() { return ''; }
+      detail(k) { return d({ levels: 'query_campaign_level', buffs: 'query_campaign_buff', overtime: 'query_campaign_overtime' }[k] || ('query_campaign_' + k), { campaign_id: campaign.cur_campaign_id }, true); }
+      overtime() { return { ...ot }; }
+      buy() { return d('buy_campaign_overtime'); }
+      buffs() { return { rows: [{ type: 6, req_exp: buffReq }], extra: [0, 0, 0, 0, 0] }; }
+      buff(type) { return d('convert_campaign_exp', { convert_id: type }); }
+      fight(level_id) { return d('battle_campaign', { level_id }); }
+    }
+  });
+  r.tables.set('pvp_ladder_grouping', [{ ID: 1 }]); r.tables.set('pvp_ladder_num', [{ ID: 1 }]);
+  r.set('query_campaign_info', campaign);
+  r.set('query_campaign_level', { level_info_list: levels });
+  r.set('query_campaign_overtime', { req_value: ot.cost, reward_value: ot.amount, limit_count: ot.left });
+  r.set('query_campaign_buff', { buff_info_list: [{ type: 6, level: 0, req_exp: buffReq, cur_value: 0, next_value: 10 }], evo_info_list: [0, 0, 0, 0, 0] });
+  r.on('buy_campaign_overtime', () => { ot.left--; campaign.challenge_num++; r.resources.set('blood_diamond', 150); r.set('query_campaign_info', campaign); return { result: 'success', challenge_num: campaign.challenge_num, limit_count: ot.left }; });
+  r.on('battle_campaign', ({ level_id }) => {
+    campaign.challenge_num--; campaign.exp += 60;
+    const hit = levels.find(x => x.level_id === level_id);
+    if (hit && hit.status === 'new') hit.status = 'open';
+    if (hit) hit.next_battle_time = r.session.now() + 300;
+    r.set('query_campaign_info', campaign);
+    r.set('query_campaign_level', { level_info_list: levels });
+    return { result: 'success', is_winner: true };
+  });
+  r.on('convert_campaign_exp', () => { campaign.exp -= buffReq; campaign.score += 50; r.set('query_campaign_info', campaign); return { result: 'success', exp: campaign.exp }; });
+  r.set('query_expedition', { result: 'season_not_open' });
+  r.modules.set('ExpeditionRules', { ExpeditionRules: class { query() { return d('query_expedition', {}, true); } gate() { return ''; } } });
+  await task(r, 'daily', { scope: ['campaign'] });
+  assert.equal(r.calls('buy_campaign_overtime').length, 1);
+  eq(r.calls('battle_campaign').map(x => x.body.level_id), [13, 12]);
+  eq(r.calls('convert_campaign_exp').map(x => x.body.convert_id), [6]);
+});
+test('nativePush and runPush switch across unlocked difficulties, bypass bp_limit, and continue on defeat', async () => {
+  // 1) Native AdventureRules push: finishes Diff 1 (101) -> loses once on Diff 2 (102) -> switches to Diff 3 (103) -> wins 103 -> retries & wins 102 -> moves to Area 14 Diff 1 (111).
+  const r = dailyFixture();
+  r.resources.set('gold_coin', 10000);
+  r.set('query_bag_info', { max_count: 50, item_list: [] });
+  const area = new Array(20).fill(0); area[12] = 7; area[13] = 1; // Area 13 unlocks diff 1/2/3; Area 14 unlocks diff 1
+  const meta = {
+    101: { area: 13, diff: 1, event_id: 201 },
+    102: { area: 13, diff: 2, event_id: 202 },
+    103: { area: 13, diff: 3, event_id: 203 },
+    109: { area: 13, diff: 3, event_id: 209 }, // will trigger bp_limit
+    111: { area: 14, diff: 1, event_id: 211 }
+  };
+  const snap = {
+    current: 101, capacity: 10, area, cooldowns: [], failures: [], quickUsed: 0, signature: 's1', received: r.session.now(),
+    mazes: [
+      { id: 101, first: 1, finished: true, eventTime: 10, boxes: 0, boxTime: 0 },
+      { id: 102, first: 1, finished: false, eventTime: 10, boxes: 0, boxTime: 0 },
+      { id: 103, first: 1, finished: false, eventTime: 10, boxes: 0, boxTime: 0 },
+      { id: 109, first: 1, finished: false, eventTime: 10, boxes: 0, boxTime: 0 },
+      { id: 111, first: 1, finished: false, eventTime: 10, boxes: 0, boxTime: 0 }
+    ]
+  };
+  let losses102 = 0;
+  const advRules = {
+    area: id => meta[id].area,
+    difficulty: id => meta[id].diff,
+    unlocked: (s, a, df) => ((s.area[a - 1] || 0) & (1 << (df - 1))) !== 0,
+    maze: id => ({ ID: id, event_id: meta[id].event_id, event_time: 1 }),
+    row: (_t, evId) => ({ ID: evId, fail_cd: 0 }),
+    snapshot: () => snap,
+    progress: (_port, s) => ({ boxes: 0, eventReady: true, cooldown: 0 }),
+    battleQuote: () => ({ costs: [{ id: 1, count: 10, balance: 10000 }] }),
+    query: () => ({ id: 'adv.q', name: 'query_adventure_maze_list', body: {}, readonly: true }),
+    enter: (_port, id) => ({ id: 'adv.enter.' + id, name: 'enter_adventure_maze', body: { maze_id: id } }),
+    solve: () => ({ id: 'adv.solve.' + snap.current, name: 'solve_adventure_event', body: { event_id: meta[snap.current].event_id } })
+  };
+  r.app.nativeRosterContext = async () => ({ adventure: advRules, rules: {}, controller: r.controller });
+  r.set('query_adventure_maze_list', { cur_maze_id: 101, maze_list: [] });
+  r.on('enter_adventure_maze', ({ maze_id }) => {
+    if (maze_id === 109) return { result: 'bp_limit', maze_id };
+    snap.current = maze_id;
+    return { result: 'success', maze_id };
+  });
+  r.on('solve_adventure_event', ({ event_id }) => {
+    if (event_id === 202 && losses102 === 0) {
+      losses102++;
+      return { result: 'battle_failure', is_winner: false, event_id };
+    }
+    const target = snap.mazes.find(m => meta[m.id].event_id === event_id);
+    if (target) target.finished = true;
+    return { result: 'success', is_winner: true, event_id };
+  });
+  await task(r, 'push', { count: 20 });
+  assert.ok(r.calls('enter_adventure_maze').some(x => x.body.maze_id === 109), 'should attempt 109 and skip past bp_limit');
+  assert.deepEqual(r.calls('solve_adventure_event').map(x => x.body.event_id), [202, 203, 211, 202]);
+  assert.ok(snap.mazes.filter(m => m.id !== 109).every(m => m.finished));
+
+  // 2) runPush RPC fallback with area_list + adventure_income + adventure_maze + fail_cd=0 retry.
+  const r2 = dailyFixture();
+  r2.resources.set('gold_coin', 10000);
+  r2.set('query_bag_info', { max_count: 50, item_list: [] });
+  r2.tables.set('adventure_income', [
+    { ID: 51, area_id: 7, difficulty: 1 },
+    { ID: 52, area_id: 7, difficulty: 2 }
+  ]);
+  r2.tables.set('adventure_maze', [
+    { ID: 701, income_id: 51, event_id: 801, event_time: 1 },
+    { ID: 702, income_id: 52, event_id: 802, event_time: 1 }
+  ]);
+  r2.tables.set('adventure_event', [
+    { ID: 801, need_resource_id: '1', need_num: '10', fail_cd: 0 },
+    { ID: 802, need_resource_id: '1', need_num: '10', fail_cd: 0 }
+  ]);
+  const areaMask = [0, 0, 0, 0, 0, 0, 3]; // Area 7 diff 1 & 2 unlocked
+  const state = {
+    cur_maze_id: 701,
+    area_list: areaMask,
+    maze_list: [
+      { id: 701, event_is_finish: true, event_time: 10, box_num: 0 },
+      { id: 702, event_is_finish: false, event_time: 10, box_num: 0 }
+    ]
+  };
+  let lost702 = 0;
+  r2.on('query_adventure_maze_list', () => state);
+  r2.on('enter_adventure_maze', ({ maze_id }) => { state.cur_maze_id = maze_id; return { result: 'success', maze_id }; });
+  r2.on('solve_adventure_event', ({ event_id }) => {
+    if (event_id === 802 && lost702 === 0) { lost702++; return { result: 'battle_failure', is_winner: false, event_id }; }
+    if (event_id === 802) state.maze_list[1].event_is_finish = true;
+    return { result: 'success', is_winner: true, event_id };
+  });
+  await task(r2, 'push', { count: 10 });
+  assert.deepEqual(r2.calls('enter_adventure_maze').map(x => x.body.maze_id), [702]);
+  assert.deepEqual(r2.calls('solve_adventure_event').map(x => x.body.event_id), [802, 802]);
+  assert.equal(state.maze_list[1].event_is_finish, true);
 });
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await runTests(tests, 'Creator adapter');

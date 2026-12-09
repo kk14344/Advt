@@ -162,57 +162,200 @@
       assert(next.cave_boss_lv !== info.cave_boss_lv || next.cave_boss_end_time !== info.cave_boss_end_time, '洞窟首领击败状态未同步');
     }
   }
+  function decodeAreaMask(v) {
+    if (!v) return null;
+    if (Array.isArray(v) || ArrayBuffer.isView(v)) return Array.from(v, function (x) { return Number(x) || 0; });
+    if (typeof v === 'string' && typeof atob === 'function') {
+      try { return Array.from(atob(v), function (ch) { return ch.charCodeAt(0); }); } catch (_) { return null; }
+    }
+    return null;
+  }
+  function pickPushCandidate(candidates, currentId) {
+    if (!candidates.length) return null;
+    var cur = candidates.find(function (c) { return c.id === currentId; });
+    if (!cur) return candidates[0];
+    var best = candidates[0];
+    if (best.id !== cur.id && (best.attempts < cur.attempts || (cur.cdRemaining > 0 && best.cdRemaining <= 0))) return best;
+    return cur;
+  }
   async function nativePush(st, p, rules) {
     var limit = p.count === undefined ? 100 : Number(p.count);
     assert(Number.isInteger(limit) && limit >= 1 && limit <= 1000, '推关次数无效');
     var deadline = Date.now() + 300000;
+    var attempts = Object.create(null);
+    var blocked = Object.create(null);
+    var localCooldowns = Object.create(null);
     await R.plan(st, rules.query(R.port()));
+    function buildCandidates(snapshot) {
+      var portObj = typeof R.port === 'function' ? R.port() : null;
+      var nowSec = portObj && typeof portObj.now === 'function' ? portObj.now() : R.now();
+      return snapshot.mazes.filter(function (m) {
+        if (m.finished || blocked[m.id]) return false;
+        var area = typeof rules.area === 'function' ? rules.area(m.id) : 1;
+        var diff = typeof rules.difficulty === 'function' ? rules.difficulty(m.id) : 1;
+        return typeof rules.unlocked !== 'function' || rules.unlocked(snapshot, area, diff);
+      }).map(function (m) {
+        var area = typeof rules.area === 'function' ? rules.area(m.id) : 1;
+        var diff = typeof rules.difficulty === 'function' ? rules.difficulty(m.id) : 1;
+        var mazeRow = typeof rules.maze === 'function' ? rules.maze(m.id) : null;
+        var eventId = mazeRow ? Number(mazeRow.event_id) : 0;
+        var cdEntry = (snapshot.cooldowns || []).find(function (c) { return Number(c.id) === eventId; });
+        var cdUntil = Math.max(cdEntry ? Number(cdEntry.until) || 0 : 0, localCooldowns[eventId] || 0);
+        return {
+          maze: m,
+          id: m.id,
+          area: area,
+          diff: diff,
+          eventId: eventId,
+          attempts: attempts[m.id] || 0,
+          cdRemaining: Math.max(0, cdUntil - nowSec)
+        };
+      }).sort(function (a, b) {
+        var aReady = a.cdRemaining <= 0 ? 0 : 1, bReady = b.cdRemaining <= 0 ? 0 : 1;
+        if (aReady !== bReady) return aReady - bReady;
+        return a.attempts - b.attempts || a.area - b.area || a.diff - b.diff || a.id - b.id;
+      });
+    }
     for (var i = 0; i < limit;) {
       var snapshot = rules.snapshot(R.port()), progress = rules.progress(R.port(), snapshot);
-      var current = snapshot.mazes.find(function (v) { return v.id === snapshot.current; });
       if (progress.boxes > 0) { await R.plan(st, rules.openBoxes(R.port())); i++; continue; }
-      if (current.finished) {
-        var next = rules.next(snapshot);
-        if (next === undefined) return;
-        await R.plan(st, rules.enter(R.port(), next)); i++; continue;
+      var candidates = buildCandidates(snapshot);
+      if (!candidates.length) {
+        if (Object.keys(blocked).length) R.note(st, '剩余已解锁关卡均受战力限制');
+        return;
       }
-      if (!progress.eventReady) {
+      var target = pickPushCandidate(candidates, snapshot.current);
+      if (target.id !== snapshot.current) {
+        try {
+          await R.plan(st, rules.enter(R.port(), target.id));
+          i++; continue;
+        } catch (enterErr) {
+          if (/bp_limit/.test(String(enterErr && enterErr.message || enterErr))) {
+            blocked[target.id] = true;
+            R.note(st, '主线关卡 ' + target.id + ' 战力不足，已切换其他难度或区域');
+            continue;
+          }
+          throw enterErr;
+        }
+      }
+      if (!progress.eventReady || target.cdRemaining > 0) {
         if (Date.now() >= deadline) { R.note(st, '等待探索或战败冷却，稍后可继续推关'); return; }
         await R.wait(st, '等待探索时间或战败冷却', 1); continue;
       }
-      var quote = rules.battleQuote(R.port(), Number(rules.maze(snapshot.current).event_id));
+      var bag = R.module('query_bag_info_ret');
+      if (bag && Number.isSafeInteger(Number(bag.max_count)) && Number(bag.max_count) - (bag.item_list || []).length < 5) R.skip('背包不足五格');
+      var curEventId = Number(rules.maze(snapshot.current).event_id);
+      var quote = rules.battleQuote(R.port(), curEventId);
       if (quote.costs.some(function (cost) { return cost.id !== 1 && cost.count > 0 || !Number.isFinite(cost.balance) || cost.balance < cost.count; })) R.skip('主线资源不足或需要金币以外资源');
-      var result = await R.plan(st, rules.solve(R.port(), st.context.rules)); i++;
-      if (result.result === 'battle_failure' || result.is_winner === false) { R.note(st, '主线战败，已停止本轮推关'); return; }
+      var result;
+      try {
+        result = await R.plan(st, rules.solve(R.port(), st.context.rules));
+      } catch (solveErr) {
+        var msg = String(solveErr && solveErr.message || solveErr);
+        if (/bp_limit/.test(msg)) {
+          blocked[snapshot.current] = true;
+          R.note(st, '主线关卡 ' + snapshot.current + ' 战力不足，已切换其他难度或区域');
+          continue;
+        }
+        if (/already_solved/.test(msg)) { await R.plan(st, rules.query(R.port())); continue; }
+        throw solveErr;
+      }
+      i++;
+      if (result.result === 'battle_failure' || result.is_winner === false) {
+        attempts[snapshot.current] = (attempts[snapshot.current] || 0) + 1;
+        var evRow = null;
+        try { if (typeof rules.row === 'function') evRow = rules.row('event', curEventId); } catch (_) {}
+        if (!evRow) evRow = R.rows('adventure_event').find(function (c) { return Number(c.ID) === curEventId; }) || R.rows('event').find(function (c) { return Number(c.ID) === curEventId; });
+        var portObj = typeof R.port === 'function' ? R.port() : null;
+        var curNow = portObj && typeof portObj.now === 'function' ? portObj.now() : R.now();
+        localCooldowns[curEventId] = curNow + (evRow && evRow.fail_cd !== undefined ? Number(evRow.fail_cd) : 2);
+        R.note(st, '主线关卡 ' + snapshot.current + ' 战败，切换或冷却后继续');
+        continue;
+      }
     }
     R.note(st, '主线达到单轮操作上限');
   }
   async function runPush(st, p) {
     var native = st.context && st.context.adventure;
     if (native && typeof native.progress === 'function') return nativePush(st, p, native);
-    var limit = p.count === undefined ? 100 : Number(p.count), cooldowns = {}, deadline = Date.now() + 300000;
+    var limit = p.count === undefined ? 100 : Number(p.count), cooldowns = {}, attempts = Object.create(null), blocked = Object.create(null), deadline = Date.now() + 300000;
     assert(Number.isInteger(limit) && limit >= 1 && limit <= 1000, '推关次数无效');
-    for (var i = 0; i < limit; i++) {
+    var incomes = R.rows('adventure_income'), mazes = R.rows('adventure_maze');
+    for (var i = 0; i < limit;) {
       var info = await rpc(st, 'query_adventure_maze_list', {}); assert(Array.isArray(info.maze_list), '主线关卡快照缺失');
       var current = info.maze_list.find(function (r) { return r.id === info.cur_maze_id; });
-      if (current && current.box_num > 0) { var box = await rpc(st, 'open_box', {}); assert(box.maze_info && box.maze_info.id === current.id && Number.isInteger(box.open_box_num), '主线宝箱回包不一致'); continue; }
-      var candidates = info.maze_list.filter(function (r) { return !r.event_is_finish; }).sort(function (a, b) { return a.id - b.id; });
-      if (!candidates.length) return;
-      var row = current && !current.event_is_finish ? current : candidates[0], conf = R.rows('adventure_maze').find(function (c) { return Number(c.ID) === row.id; });
+      if (current && current.box_num > 0) { var box = await rpc(st, 'open_box', {}); assert(box.maze_info && box.maze_info.id === current.id && Number.isInteger(box.open_box_num), '主线宝箱回包不一致'); i++; continue; }
+      var maskBytes = decodeAreaMask(info.area_list);
+      var candidates = info.maze_list.filter(function (r) {
+        if (r.event_is_finish || blocked[r.id]) return false;
+        if (!maskBytes || !incomes.length) return true;
+        var mConf = mazes.find(function (c) { return Number(c.ID) === r.id; });
+        var inc = mConf && incomes.find(function (x) { return Number(x.ID) === Number(mConf.income_id); });
+        if (!inc) return true;
+        var byte = maskBytes[Number(inc.area_id) - 1] || 0;
+        return (byte & (1 << (Number(inc.difficulty) - 1))) !== 0;
+      }).map(function (r) {
+        var mConf = mazes.find(function (c) { return Number(c.ID) === r.id; });
+        var inc = mConf && incomes.find(function (x) { return Number(x.ID) === Number(mConf.income_id); });
+        var eventId = mConf ? Number(mConf.event_id) : 0;
+        var cdEntry = Array.isArray(info.event_cd_list) ? info.event_cd_list.find(function (c) { return Number(c.id) === eventId; }) : null;
+        var cdUntil = Math.max(cooldowns[eventId] || 0, cdEntry ? Number(cdEntry.cd_time) || 0 : 0);
+        return {
+          row: r,
+          id: r.id,
+          area: inc ? Number(inc.area_id) || 1 : 1,
+          diff: inc ? Number(inc.difficulty) || 1 : 1,
+          attempts: attempts[r.id] || 0,
+          cdRemaining: Math.max(0, cdUntil - R.now())
+        };
+      }).sort(function (a, b) {
+        var aReady = a.cdRemaining <= 0 ? 0 : 1, bReady = b.cdRemaining <= 0 ? 0 : 1;
+        if (aReady !== bReady) return aReady - bReady;
+        return a.attempts - b.attempts || a.area - b.area || a.diff - b.diff || a.id - b.id;
+      });
+      if (!candidates.length) {
+        if (Object.keys(blocked).length) R.note(st, '剩余已解锁关卡均受战力限制');
+        return;
+      }
+      var picked = pickPushCandidate(candidates, info.cur_maze_id), row = picked.row;
+      var conf = mazes.find(function (c) { return Number(c.ID) === row.id; });
       if (!conf) R.skip('主线关卡配置未加载');
       var event = R.rows('adventure_event').find(function (c) { return Number(c.ID) === Number(conf.event_id); });
       if (!event) event = R.rows('event').find(function (c) { return Number(c.ID) === Number(conf.event_id); });
       if (!event) R.skip('主线事件配置未加载');
+      if (info.cur_maze_id !== row.id) {
+        var entered = await rpc(st, 'enter_adventure_maze', { maze_id: row.id }, ['maze_id'], ['success', 'bp_limit', 'failure']);
+        if (entered.result === 'bp_limit' || entered.result === 'failure') {
+          blocked[row.id] = true;
+          R.note(st, '主线关卡 ' + row.id + ' 战力不足，已切换其他难度或区域');
+          continue;
+        }
+        i++; continue;
+      }
       var bag = R.module('query_bag_info_ret');
       if (!bag) bag = await rpc(st, 'query_bag_info', {});
       if (!(Number(bag.max_count) - (bag.item_list || []).length >= 5)) R.skip('背包不足五格');
-      if (info.cur_maze_id !== row.id) { await rpc(st, 'enter_adventure_maze', { maze_id: row.id }, ['maze_id']); continue; }
-      if (Number(row.event_time) < Number(conf.event_time) || (cooldowns[conf.event_id] || 0) > R.now()) { if (Date.now() >= deadline) R.skip('等待探索时间，稍后可继续推关'); i--; await R.wait(st, '等待探索时间或战败冷却', 1); continue; }
+      if (Number(row.event_time) < Number(conf.event_time) || picked.cdRemaining > 0) {
+        if (Date.now() >= deadline) R.skip('等待探索时间，稍后可继续推关');
+        await R.wait(st, '等待探索时间或战败冷却', 1); continue;
+      }
       await rpc(st, 'query_resource_list', {});
       var ids = String(event.need_resource_id || '').split('|').filter(Boolean).map(Number), nums = String(event.need_num || '').split('|').filter(Boolean).map(Number);
       if (ids.length !== nums.length || ids.some(function (id, j) { return id !== 1 || !Number.isFinite(nums[j]) || R.resource(id) < nums[j]; })) R.skip('主线资源不足或需要金币以外资源');
-      var r = await rpc(st, 'solve_adventure_event', { event_id: Number(conf.event_id) }, ['event_id'], ['success', 'battle_failure']);
-      if (r.result === 'battle_failure' || r.is_winner === false) { cooldowns[conf.event_id] = R.now() + Number(event.fail_cd || 2); R.note(st, '主线战败，等待冷却后可重新开始'); return; }
+      var r = await rpc(st, 'solve_adventure_event', { event_id: Number(conf.event_id) }, ['event_id'], ['success', 'battle_failure', 'bp_limit', 'already_solved']);
+      if (r.result === 'bp_limit') {
+        blocked[row.id] = true;
+        R.note(st, '主线关卡 ' + row.id + ' 战力不足，已切换其他难度或区域');
+        continue;
+      }
+      if (r.result === 'already_solved') continue;
+      i++;
+      if (r.result === 'battle_failure' || r.is_winner === false) {
+        attempts[row.id] = (attempts[row.id] || 0) + 1;
+        cooldowns[conf.event_id] = R.now() + (event.fail_cd !== undefined ? Number(event.fail_cd) : 2);
+        R.note(st, '主线关卡 ' + row.id + ' 战败，切换或冷却后继续');
+        continue;
+      }
       await rpc(st, 'query_bag_info', {}); await rpc(st, 'query_troop_info', {});
     }
     R.note(st, '主线达到单轮操作上限');

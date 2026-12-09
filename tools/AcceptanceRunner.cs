@@ -228,8 +228,8 @@ internal static class AcceptanceRunner
                         "restoreImagesStable", "fastDailyScheduling", "collapseControlsWorking" }
                         .All(key => evidence.ContainsKey(key) && Equals(evidence[key], true));
                 if (report == "public-input-check.json")
-                    passed = passed && evidence.ContainsKey("pointerFallbackReachedEngine") &&
-                        Equals(evidence["pointerFallbackReachedEngine"], true);
+                    passed = passed && evidence.ContainsKey("trustedMouseUpReachedCanvas") &&
+                        Equals(evidence["trustedMouseUpReachedCanvas"], true);
                 if (!passed || (name == "idle-wake-restore" && evidence.ContainsKey("trialCount") &&
                                 Convert.ToInt32(evidence["trialCount"]) != 20))
                     {

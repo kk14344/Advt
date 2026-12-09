@@ -1,9 +1,12 @@
 ﻿param(
     [ValidateSet('official','testpvp','lowload','all')]
-    [string]$Edition = 'all'
+    [string]$Edition = 'all',
+    [string]$OutputDir
 )
 $ErrorActionPreference='Stop'
 $taskRoot=Split-Path -Parent $PSScriptRoot
+
+if (!$OutputDir) { $OutputDir = Join-Path $taskRoot 'dist' }
 
 function Get-Sha256([byte[]]$bytes){
     $sha=[Security.Cryptography.SHA256]::Create()
@@ -21,7 +24,7 @@ function Verify-One([string]$ed){
         'lowload' {'冒险与挖矿自动助手-低负载版.exe'}
         default {'冒险与挖矿自动助手-优化版.exe'}
     }
-    $binaryPath = Join-Path (Join-Path $taskRoot 'dist') $exeName
+    $binaryPath = Join-Path $OutputDir $exeName
     if(-not (Test-Path -LiteralPath $binaryPath)){throw ('Missing binary: '+$binaryPath)}
     $bytes=[IO.File]::ReadAllBytes($binaryPath)
     $version=$assemblyVersion
@@ -29,7 +32,7 @@ function Verify-One([string]$ed){
     if(-not $flat.Contains($version)){throw ('Assembly version marker missing in '+$exeName)}
     if($flat.Contains('1.44.0.0')){throw ('Stale 1.44 version marker still present in '+$exeName)}
 
-    $injectPath = Join-Path $taskRoot ('dist\AandmAuto.'+$ed+'.inject.js')
+    $injectPath = Join-Path $OutputDir ('AandmAuto.'+$ed+'.inject.js')
     $backgroundPath = Join-Path $taskRoot 'src\creator_background_guard.js'
     # Load bytes so validation never executes the application and does not lock its output file.
     $assembly=[Reflection.Assembly]::Load($bytes)
@@ -57,7 +60,7 @@ function Verify-One([string]$ed){
         if(-not $injectText.Contains($marker)){throw ('Creator resource missing ('+$ed+'): '+$marker)}
     }
     if($ed -eq 'testpvp'){
-        if(-not $injectText.Contains('1.1.2-testpvp')){throw 'Creator testpvp version missing'}
+        if(-not $injectText.Contains('1.1.3-testpvp')){throw 'Creator testpvp version missing'}
         if(-not $injectText.Contains('pvp_deploy_start')){throw 'Creator testpvp tools missing'}
         $stream=$assembly.GetManifestResourceStream('AandmAuto.presets.json')
         if($null -eq $stream){throw 'Missing embedded PvP presets'}
@@ -67,7 +70,7 @@ function Verify-One([string]$ed){
         $checks['presets']=Get-Sha256 $actual
         if($checks['presets'] -ne (Get-Sha256 ([IO.File]::ReadAllBytes((Join-Path $taskRoot 'pvp-simulator\presets.json'))))){throw 'PvP presets SHA-256 mismatch'}
     }elseif($ed -eq 'lowload'){
-        foreach($marker in @('1.1.2-lowload','CORE_TICK_INTERVAL_MS = 120','BATTLE_SKIP_INTERVAL_MS = 50','MINING_ACTION_INTERVAL_MS = 800','TASK_STEP_DELAY_SEC = 0.45')){
+        foreach($marker in @('1.1.3-lowload','CORE_TICK_INTERVAL_MS = 120','BATTLE_SKIP_INTERVAL_MS = 50','MINING_ACTION_INTERVAL_MS = 800','TASK_STEP_DELAY_SEC = 0.45')){
             if(-not $injectText.Contains($marker)){throw ('Creator low-load marker missing: '+$marker)}
         }
         foreach($marker in @('pvp_deploy_start','BattleV2TalentCatalog')){
@@ -88,5 +91,5 @@ foreach($t in $targets){
     $results += Verify-One $t
 }
 @{result='passed';assemblyVersion=$assemblyVersion;editions=$results} |
-    ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $taskRoot 'dist\embedded-test-results.json') -Encoding utf8
+    ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $OutputDir 'embedded-test-results.json') -Encoding utf8
 Write-Output ('Embedded script, update-config, game font and version match ('+$assemblyVersion+') for: '+($targets -join ', '))

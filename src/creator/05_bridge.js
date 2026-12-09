@@ -4,7 +4,7 @@
   if (C.disposeBridge) C.disposeBridge();
   var CORE_TICK_INTERVAL_MS = 20;
   var BATTLE_SKIP_INTERVAL_MS = 16;
-  var timer = 0, skipTimer = 0, disposed = false, lastError = '', tickPending = null;
+  var timer = 0, skipTimer = 0, skipInterval = 0, disposed = false, lastError = '', tickPending = null;
   function report(e) { var message = String(e && e.message || e); if (C.log && lastError !== message) C.log(message); lastError = message; }
   function activeFlag() { C.taskActive = !!C.pvpTaskActive || !!C.bridgeTaskDraining || !!(C.activeTask && C.activeTask.status === 'running'); }
   function safeTick() {
@@ -40,7 +40,8 @@
   }
   function skip() {
     try {
-      if (disposed || !C.ensureReady()) return;
+      syncSkipTimer();
+      if (disposed || !skipTimer || !C.ensureReady()) return;
       var autoOverlay = overlayActive();
       if (!C.cfg.autoSkipBattle && !autoOverlay) { syncSkipTimer(); return; }
       if (C.cfg.autoSkipBattle) {
@@ -66,9 +67,11 @@
   }
   function syncSkipTimer() {
     var needed = !disposed && (C.cfg.autoSkipBattle || overlayActive());
-    if (needed && skipTimer) return;
+    var interval = overlayActive() ? BATTLE_SKIP_INTERVAL_MS : 250;
+    if (needed && skipTimer && interval === skipInterval) return;
     if (skipTimer) clearInterval(skipTimer);
-    skipTimer = needed ? setInterval(skip, BATTLE_SKIP_INTERVAL_MS) : 0;
+    skipInterval = interval;
+    skipTimer = needed ? setInterval(skip, interval) : 0;
   }
   syncSkipTimer();
   function getConfig() { return Object.assign({}, C.cfg); }

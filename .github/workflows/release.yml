@@ -4,26 +4,28 @@ on:
   push:
     tags:
       - 'official-v*'
+      - 'lowload-v*'
       - 'testpvp-v*'
   workflow_dispatch:
     inputs:
       channel:
-        description: 'Release channel (official / testpvp / all)'
+        description: 'Release channel (official / lowload / testpvp / all)'
         required: true
         default: 'all'
         type: choice
         options:
           - all
           - official
+          - lowload
           - testpvp
       version:
-        description: 'Semantic version (e.g. 1.0.0)'
+        description: 'Semantic version (e.g. 1.1.3)'
         required: true
-        default: '1.0.0'
+        default: '1.1.3'
       notes:
         description: 'Release notes shown in updater'
         required: false
-        default: 'v1.0.0 初始发布：双端独立更新通道（静默日志检测、设置页按需一键更新、镜像自动回退、SHA-256 强制校验与原地替换重启）。'
+        default: '发布新版本更新。'
 
 permissions:
   contents: write
@@ -56,13 +58,13 @@ jobs:
         run: |
           if ("${{ github.event_name }}" -eq "push") {
             $tag = "${{ github.ref_name }}"
-            if ($tag -match '^(official|testpvp)-v([0-9]+\.[0-9]+\.[0-9]+)$') {
+            if ($tag -match '^(official|lowload|testpvp)-v([0-9]+\.[0-9]+\.[0-9]+)$') {
               $channel = $Matches[1]
               $version = $Matches[2]
               $notes = (git tag -l --format='%(contents)' $tag | Out-String).Trim()
               if (-not $notes) { $notes = "发布 $channel v$version" }
             } else {
-              throw "Invalid tag format: $tag (expected official-vX.Y.Z or testpvp-vX.Y.Z)"
+              throw "Invalid tag format: $tag (expected official-vX.Y.Z, lowload-vX.Y.Z or testpvp-vX.Y.Z)"
             }
           } else {
             $channel = "${{ inputs.channel }}"
@@ -87,11 +89,16 @@ jobs:
           txt = re.sub(r'AssemblyFileVersion\("[^"]+"\)', f'AssemblyFileVersion("{ver}.0")', txt)
           txt = re.sub(r'AssemblyVersion\("[^"]+"\)', f'AssemblyVersion("{ver}.0")', txt)
           p.write_text(txt, 'utf-8')
-          for rel in ['src/automation.lua', 'src/bridge.js', 'tools/build.py', 'tools/test_background_133.cjs']:
+          for rel in [
+              'src/automation.lua', 'src/bridge.js', 'src/creator/00_core.js',
+              'tools/build.py', 'tools/verify_embedded.ps1',
+              'tools/test_background_133.cjs', 'tools/test_creator_adapter.mjs'
+          ]:
               fp = root / rel
-              t = fp.read_text('utf-8')
-              t = re.sub(r'\b1\.\d+\.\d+\b', ver, t)
-              fp.write_text(t, 'utf-8')
+              if fp.exists():
+                  t = fp.read_text('utf-8')
+                  t = re.sub(r'\b1\.\d+\.\d+\b', ver, t)
+                  fp.write_text(t, 'utf-8')
 
       - name: Build executables & generate updates.json
         shell: pwsh
@@ -100,6 +107,9 @@ jobs:
           python tools/release_manifest.py --channel "${{ steps.meta.outputs.channel }}" --version "${{ steps.meta.outputs.version }}" --notes $notes --asset-ascii
           if (Test-Path -LiteralPath "dist/冒险与挖矿自动助手-优化版.exe") {
             Copy-Item -LiteralPath "dist/冒险与挖矿自动助手-优化版.exe" -Destination "dist/AandmAuto-Official.exe" -Force
+          }
+          if (Test-Path -LiteralPath "dist/冒险与挖矿自动助手-低负载版.exe") {
+            Copy-Item -LiteralPath "dist/冒险与挖矿自动助手-低负载版.exe" -Destination "dist/AandmAuto-LowLoad.exe" -Force
           }
           if (Test-Path -LiteralPath "dist/冒险与挖矿自动助手-测试服PvP版.exe") {
             Copy-Item -LiteralPath "dist/冒险与挖矿自动助手-测试服PvP版.exe" -Destination "dist/AandmAuto-TestPvP.exe" -Force
@@ -118,11 +128,11 @@ jobs:
           $ch = "${{ steps.meta.outputs.channel }}"
           $ver = "${{ steps.meta.outputs.version }}"
           $notesFile = "$env:RUNNER_TEMP\release_notes.txt"
-          $channels = if ($ch -eq 'all') { @('official', 'testpvp') } else { @($ch) }
+          $channels = if ($ch -eq 'all') { @('official', 'lowload', 'testpvp') } else { @($ch) }
           foreach ($c in $channels) {
             $tag = "$c-v$ver"
-            $asset = if ($c -eq 'testpvp') { 'dist/AandmAuto-TestPvP.exe' } else { 'dist/AandmAuto-Official.exe' }
-            $title = if ($c -eq 'testpvp') { "测试服 PvP 专项版 v$ver" } else { "正式服优化版 v$ver" }
+            $asset = if ($c -eq 'testpvp') { 'dist/AandmAuto-TestPvP.exe' } elseif ($c -eq 'lowload') { 'dist/AandmAuto-LowLoad.exe' } else { 'dist/AandmAuto-Official.exe' }
+            $title = if ($c -eq 'testpvp') { "测试服 PvP 专项版 v$ver" } elseif ($c -eq 'lowload') { "正式服低负载版 v$ver" } else { "正式服优化版 v$ver" }
             $prevPref = $ErrorActionPreference
             $ErrorActionPreference = 'Continue'
             gh release view $tag *> $null
@@ -152,7 +162,7 @@ jobs:
           new_data = json.loads(Path(r'$env:RUNNER_TEMP\updates.json').read_text('utf-8'))
           cur = json.loads(dst.read_text('utf-8')) if dst.exists() else {'schemaVersion': 1, 'channels': {}}
           ch = '${{ steps.meta.outputs.channel }}'
-          chs = ['official', 'testpvp'] if ch == 'all' else [ch]
+          chs = ['official', 'lowload', 'testpvp'] if ch == 'all' else [ch]
           cur['schemaVersion'] = 1
           cur['updatedAt'] = new_data.get('updatedAt', '')
           if new_data.get('mirrors'):

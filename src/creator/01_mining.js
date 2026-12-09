@@ -2,6 +2,7 @@
   'use strict';
   var C = window.__MWA_CREATOR = window.__MWA_CREATOR || {};
   var MINING_ACTION_INTERVAL_MS = 30;
+  var TREASURE_HUNT_MIN_ROUTE_REMAIN_SEC = 60;
   if (C.miningRuntime) return;
   var M = C.miningRuntime = {
     state: 'idle', pending: false, next: 0, snapshot: null, tiles: new Map(), generation: 0,
@@ -11,7 +12,7 @@
   };
   var dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
   var FOG_OFFS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1], [2, 0], [-2, 0], [0, 2], [0, -2]];
-  function resetExploreState() { M.exploreTip = null; M.exploreDir = 1; M.exploreRow = null; M.shallowReqAt = 0; }
+  function resetExploreState() { M.exploreTip = null; M.exploreDir = 1; M.exploreVec = null; M.exploreRow = null; M.shallowReqAt = 0; M.exploreReqAt = 0; }
   function key(p) { return p.x + ':' + p.y; }
   function pos(p) { return p && Number.isInteger(p.x) && Number.isInteger(p.y) && p.x >= -2147483648 && p.x <= 2147483647 && p.y >= -2147483648 && p.y <= 2147483647; }
   function seconds() { var s = C.getSession(); return s && s.now ? s.now() : Date.now() / 1000; }
@@ -209,6 +210,40 @@
     if (allowedChest(t.kind) && !(t.kind === 44 && C.cfg.skipOneDemonKeyChest)) return 2;
     if (Number(b.collect_type) >= 2 && C.cfg.autoTreasureEvent && !(t.kind >= 40 && t.kind <= 48) && t.kind !== 27 && t.kind !== 28) return 3;
     return -1;
+  }
+  function miningEvents() {
+    var stream = M.world && M.world.stream || M.stream;
+    if (stream && Array.isArray(stream.events)) return stream.events;
+    var events = M.snapshot && M.snapshot.random_event_list;
+    return Array.isArray(events) ? events : [];
+  }
+  function treasureHuntForRoute() {
+    var s = M.snapshot;
+    if (!C.cfg.enabled || !C.cfg.autoMine || C.cfg.autoTreasureEvent !== true
+      || C.cfg.autoGolem && s && Number(s.golem_num) > 0) return null;
+    var now = seconds(), events = miningEvents(), hunts = [];
+    for (var i = 0; i < events.length; i++) {
+      var event = events[i], deadline = Number(event && event.end_time);
+      if (!event || Number(event.event_type) !== 3 || pendingEncounter(event) || !pos(event.position)
+        || !Number.isSafeInteger(deadline) || deadline - now <= TREASURE_HUNT_MIN_ROUTE_REMAIN_SEC) continue;
+      hunts.push(event);
+    }
+    hunts.sort(function (a, b) {
+      var da = Math.abs(a.position.x - s.cur_position.x) + Math.abs(a.position.y - s.cur_position.y);
+      var db = Math.abs(b.position.x - s.cur_position.x) + Math.abs(b.position.y - s.cur_position.y);
+      return da - db || Number(a.end_time) - Number(b.end_time);
+    });
+    return hunts[0] || null;
+  }
+  function connectedTreasureHunt() {
+    var now = seconds(), events = miningEvents();
+    return events.find(function (event) {
+      return event && event.event_type === 3 && !pendingEncounter(event) && Number(event.end_time) > now
+        && pos(event.position) && connected(event.position);
+    }) || null;
+  }
+  function treasureDistance(x, y, event) {
+    return Math.max(0, Math.abs(x - event.position.x) + Math.abs(y - event.position.y) - 1);
   }
   function sealed(t) {
     if (t.kind !== 28 || C.cfg.autoMiningTnt || M.snapshot.golem_num !== 0) return false;
@@ -529,39 +564,74 @@
     } else {
       mode = 'layered';
     }
+    var hunt = treasureHuntForRoute();
     var anchor = M.exploreTip && kind(M.exploreTip) === 1 ? M.exploreTip : M.snapshot.cur_position;
-    var ax = anchor.x, ay = anchor.y, dir = M.exploreDir || 1;
+    var ax = anchor.x, ay = anchor.y, dir = M.exploreDir || 1, vec = M.exploreVec || null;
     if (mode === 'horizontal') {
       if (!Number.isFinite(M.exploreRow)) M.exploreRow = ay >= startDepth ? ay : startDepth;
     } else {
       M.exploreRow = null;
     }
     var avoidGems = (mode === 'horizontal' || mode === 'shallow' || mode === 'band') && !C.cfg.allowLongOre;
+    var avoidSlow = !C.cfg.allowLongOre;
+    var stream = M.world && M.world.stream || M.stream;
+    var regions = stream && Array.isArray(stream.regions) && stream.regions.length ? stream.regions : null;
+    function inLoadedRegion(x, y) {
+      if (!regions) return true;
+      for (var r = 0; r < regions.length; r++) {
+        var rg = regions[r];
+        if (x >= rg.left && x <= rg.right && y >= rg.top && y <= rg.bottom) return true;
+      }
+      return false;
+    }
     function evalTile(tx, ty, nk, fogGain) {
       var dist = Math.abs(tx - ax) + Math.abs(ty - ay);
       var sec = duration(nk);
-      var sc = -fogGain * 120 + Math.min(dist, 80) * 0.25 + sec * 0.5;
-      if (avoidGems && isGemKind(nk)) sc += 5000;
+      var slow = avoidSlow && sec > 1;
+      var gem = avoidGems && isGemKind(nk);
+      if (hunt) {
+        // Ignore mode-specific absolute-depth penalties while a hunt is active:
+        // otherwise a deep coordinate could outweigh movement toward the hunt.
+        var huntCost = treasureDistance(tx, ty, hunt) * 1000000;
+        huntCost += Math.min(dist, 80) * 0.25 + sec * 0.5 - fogGain * 120;
+        if (gem) huntCost += 5000;
+        else if (slow) huntCost += 2000 + sec * 50;
+        return huntCost;
+      }
+      var sc = -fogGain * 120 + sec * 0.5;
+      if (gem) sc += 5000;
+      else if (slow) sc += 2000 + sec * 50;
+      var inBandForStick = mode === 'band' || mode === 'shallow' ? (ty >= bandMin && ty <= bandMax)
+        : mode === 'horizontal' ? Math.abs(ty - M.exploreRow) <= 2
+        : mode === 'layered';
+      if (dist <= 2) {
+        sc += dist * 0.5;
+        if (inBandForStick && !gem && !slow && fogGain >= 3) sc -= 260;
+        else if (inBandForStick && !gem && !slow && fogGain >= 1) sc -= 20;
+        if (vec && (tx - ax) * vec.dx + (ty - ay) * vec.dy > 0) sc -= 16;
+      } else {
+        sc += 15 + Math.min(dist, 120) * 1.5;
+      }
       if (mode === 'band' || mode === 'shallow') {
         var bandPenalty = ty < bandMin ? bandMin - ty : ty > bandMax ? ty - bandMax : 0;
         sc += bandPenalty * 200;
         if (ty >= bandMin && ty <= bandMax) {
-          if ((tx - ax) * dir > 0) sc -= 8;
+          if (dist <= 2 && (tx - ax) * dir > 0) sc -= 8;
           sc += (ty - bandMin) * 0.05;
         }
       } else if (mode === 'horizontal') {
         sc += Math.abs(ty - M.exploreRow) * 40;
-        if ((tx - ax) * dir > 0) sc -= 12;
+        if (dist <= 2 && (tx - ax) * dir > 0) sc -= 12;
         sc -= Math.abs(tx) * 0.05;
       } else if (mode === 'descent') {
         sc += -ty * 40 + Math.abs(tx - ax) * 0.4;
       } else {
-        if ((tx - ax) * dir > 0) sc -= 8;
+        if (dist <= 2 && (tx - ax) * dir > 0) sc -= 8;
         sc += Math.abs(ty - ay) * 4;
       }
       return sc;
     }
-    var best = null, bestScore = Infinity, hasInBand = false, minConnY = ay, minConnX = ax;
+    var best = null, bestScore = Infinity, bestFastFogGain = -1, bestEdge = null, bestEdgeScore = Infinity, hasInBand = false, minConnY = ay, minConnX = ax;
     var gm = M.gridMeta, fr = M.frontier;
     if (gm && fr && fr.length && gm.generation === M.generation) {
       var W = gm.W, ox = gm.ox, oy = gm.oy, minX = gm.minX, maxX = gm.maxX, minY = gm.minY, maxY = gm.maxY;
@@ -579,47 +649,84 @@
           if (ct !== 0 && ct !== 1) continue;
           seen.add(ni);
           var ty = Math.floor(ni / W) - oy, tx = (ni % W) - ox;
+          if (hunt && tx === hunt.position.x && ty === hunt.position.y) continue;
           if (mode === 'shallow' && ty >= bandMin && ty <= bandMax) hasInBand = true;
-          var fogGain = 0;
+          var fogGain = 0, unloadedNear = 0;
           for (var f = 0; f < FOG_OFFS.length; f++) {
             var ux = tx + FOG_OFFS[f][0], uy = ty + FOG_OFFS[f][1];
-            if (ux < minX || ux > maxX || uy < minY || uy > maxY || kb[(uy + oy) * W + (ux + ox)] === 0) fogGain++;
+            if (ux < minX || ux > maxX || uy < minY || uy > maxY || kb[(uy + oy) * W + (ux + ox)] === 0) {
+              if (inLoadedRegion(ux, uy)) fogGain++;
+              else unloadedNear++;
+            }
           }
           var sc = evalTile(tx, ty, nk, fogGain);
+          var tileSlow = avoidSlow && duration(nk) > 1;
+          var tileGem = avoidGems && isGemKind(nk);
+          if (!tileSlow && !tileGem && fogGain > bestFastFogGain) bestFastFogGain = fogGain;
           if (sc < bestScore) { bestScore = sc; best = { x: tx, y: ty, kind: nk, mode: mode }; }
+          if (unloadedNear > 0) {
+            var edgeBandPen = (mode === 'band' || mode === 'shallow') ? (ty < bandMin ? bandMin - ty : ty > bandMax ? ty - bandMax : 0) * 200 : 0;
+            var edgeSc = edgeBandPen + Math.abs(tx - ax) + Math.abs(ty - ay) - unloadedNear * 5 + (tileGem ? 5000 : tileSlow ? 2000 : 0);
+            if (edgeSc < bestEdgeScore) { bestEdgeScore = edgeSc; bestEdge = { x: tx, y: ty }; }
+          }
         }
       }
-      if (mode === 'shallow' && !hasInBand && minConnY > bandMax) {
-        var st = M.world && M.world.stream || M.stream;
+      if (!hunt && mode === 'shallow' && !hasInBand && minConnY > bandMax) {
         var reqY = Math.max(Math.floor((bandMin + bandMax) / 2), minConnY - 30);
-        if (st && Date.now() - (M.shallowReqAt || 0) >= 2000 && !st.loaded({ left: minConnX - 10, right: minConnX + 10, top: Math.max(bandMin, reqY - 15), bottom: Math.min(minConnY, reqY + 15) })) {
+        if (stream && Date.now() - (M.shallowReqAt || 0) >= 2000 && !stream.loaded({ left: minConnX - 10, right: minConnX + 10, top: Math.max(bandMin, reqY - 15), bottom: Math.min(minConnY, reqY + 15) })) {
           return { needRegion: { x: minConnX, y: reqY } };
         }
       }
-      if (best && kind(best) === best.kind && connected(best)) return best;
+      if (!hunt && bestEdge && bestFastFogGain <= 2 && stream && Date.now() - (M.exploreReqAt || 0) >= 2000
+        && !stream.loaded({ left: bestEdge.x - 3, right: bestEdge.x + 3, top: bestEdge.y - 3, bottom: bestEdge.y + 3 })) {
+        return { needRegion: { x: bestEdge.x, y: bestEdge.y }, boundary: true };
+      }
+      if (best && kind(best) === best.kind && connected(best)) {
+        if (hunt) best.treasureHunt = hunt;
+        return best;
+      }
     }
     var options = [];
     tiles().forEach(function (t) {
-      if (t.kind === 1 || !connected(t) || (M.failed.get(key(t)) || 0) > Date.now()) return;
+      if (t.kind === 1 || hunt && t.x === hunt.position.x && t.y === hunt.position.y
+        || !connected(t) || (M.failed.get(key(t)) || 0) > Date.now()) return;
       var cost = accessCost(t, false); if (!cost || cost.tnt) return;
       var ct = Number((block(t.kind) || {}).collect_type);
       if (ct !== 0 && ct !== 1) return;
       if (t.y < minConnY) { minConnY = t.y; minConnX = t.x; }
       if (mode === 'shallow' && t.y >= bandMin && t.y <= bandMax) hasInBand = true;
-      var fogGain = 0;
+      var fogGain = 0, unloadedNear = 0;
       for (var f = 0; f < FOG_OFFS.length; f++) {
-        if (!kind({ x: t.x + FOG_OFFS[f][0], y: t.y + FOG_OFFS[f][1] })) fogGain++;
+        var ux = t.x + FOG_OFFS[f][0], uy = t.y + FOG_OFFS[f][1];
+        if (!kind({ x: ux, y: uy })) {
+          if (inLoadedRegion(ux, uy)) fogGain++;
+          else unloadedNear++;
+        }
       }
-      options.push({ p: { x: t.x, y: t.y, kind: t.kind, mode: mode }, score: evalTile(t.x, t.y, t.kind, fogGain) });
+      var tileSlow2 = avoidSlow && duration(t.kind) > 1;
+      var tileGem2 = avoidGems && isGemKind(t.kind);
+      if (!tileSlow2 && !tileGem2 && fogGain > bestFastFogGain) bestFastFogGain = fogGain;
+      options.push({ p: { x: t.x, y: t.y, kind: t.kind, mode: mode }, score: evalTile(t.x, t.y, t.kind, fogGain), fogGain: fogGain });
+      if (unloadedNear > 0) {
+        var edgeBandPen2 = (mode === 'band' || mode === 'shallow') ? (t.y < bandMin ? bandMin - t.y : t.y > bandMax ? t.y - bandMax : 0) * 200 : 0;
+        var edgeSc2 = edgeBandPen2 + Math.abs(t.x - ax) + Math.abs(t.y - ay) - unloadedNear * 5 + (tileGem2 ? 5000 : tileSlow2 ? 2000 : 0);
+        if (edgeSc2 < bestEdgeScore) { bestEdgeScore = edgeSc2; bestEdge = { x: t.x, y: t.y }; }
+      }
     });
-    if (mode === 'shallow' && !hasInBand && minConnY > bandMax) {
-      var st2 = M.world && M.world.stream || M.stream;
+    if (!hunt && mode === 'shallow' && !hasInBand && minConnY > bandMax) {
       var reqY2 = Math.max(Math.floor((bandMin + bandMax) / 2), minConnY - 30);
-      if (st2 && Date.now() - (M.shallowReqAt || 0) >= 2000 && !st2.loaded({ left: minConnX - 10, right: minConnX + 10, top: Math.max(bandMin, reqY2 - 15), bottom: Math.min(minConnY, reqY2 + 15) })) {
+      if (stream && Date.now() - (M.shallowReqAt || 0) >= 2000 && !stream.loaded({ left: minConnX - 10, right: minConnX + 10, top: Math.max(bandMin, reqY2 - 15), bottom: Math.min(minConnY, reqY2 + 15) })) {
         return { needRegion: { x: minConnX, y: reqY2 } };
       }
     }
-    options.sort(function (a, b) { return a.score - b.score; }); return options[0] && options[0].p;
+    options.sort(function (a, b) { return a.score - b.score; });
+    if (!hunt && bestEdge && bestFastFogGain <= 2 && stream && Date.now() - (M.exploreReqAt || 0) >= 2000
+      && !stream.loaded({ left: bestEdge.x - 3, right: bestEdge.x + 3, top: bestEdge.y - 3, bottom: bestEdge.y + 3 })) {
+      return { needRegion: { x: bestEdge.x, y: bestEdge.y }, boundary: true };
+    }
+    if (!options[0]) return null;
+    if (hunt) options[0].p.treasureHunt = hunt;
+    return options[0].p;
   }
   function checkRevealedForRoute(rawBlockList) {
     if (!M.cachedPlan || !rawBlockList || typeof rawBlockList !== 'string') return;
@@ -764,11 +871,14 @@
     if (M.snapshot.golem_lv !== target) throw new Error('神秘之石重置未确认');
     M.resetBlocked = false; M.tiles.clear(); M.search = null; resetExploreState(); await region(); C.log('神秘之石重置已确认');
   }
-  async function randomEvent() {
+  async function randomEvent(selectedHunt) {
     var w = ruleWorld(), mod = C.mod('MiningEncounters');
     if (!w || !mod || !mod.MiningEncounters) throw new Error('等待奇遇规则模块');
     var tables = {}; ['mining_random', 'mining_random_occupy', 'mining_random_treasure_hunt'].forEach(function (n) { tables[n] = C.getTable(n); });
-    var rules = new mod.MiningEncounters(w, tables, {}), e = (w.stream && w.stream.events || []).find(function (e) { return pendingEncounter(e) || e.event_type === 1 && e.end_time <= seconds() || e.event_type === 3 && e.end_time > seconds() && e.position && w.connected(e.position); });
+    var rules = new mod.MiningEncounters(w, tables, {}), events = w.stream && w.stream.events || [];
+    if (selectedHunt && (!C.cfg.autoMine || !C.cfg.autoTreasureEvent)) return false;
+    var e = selectedHunt || events.find(pendingEncounter)
+      || events.find(function (event) { return event.event_type === 1 && event.end_time <= seconds(); });
     if (!e) return false;
     if (!pendingEncounter(e)) await execute(rules.finish(e));
     else {
@@ -805,7 +915,7 @@
     if (!M.snapshot || M.needsSync || Date.now() - (M.lastQuery || 0) > 10000) { setStatus('同步矿区'); launch('query', query); return; }
     var s = M.snapshot, w = M.world;
     var stream = w && w.stream || M.stream;
-    if (stream && (!tiles().size || !stream.loaded({ left: s.cur_position.x - 2, right: s.cur_position.x + 2, top: s.cur_position.y - 2, bottom: s.cur_position.y + 2 }))) { setStatus('读取矿区地图'); launch('region', region); return; }
+    if (stream && (!tiles().size || !stream.loaded({ left: s.cur_position.x - 4, right: s.cur_position.x + 4, top: s.cur_position.y - 4, bottom: s.cur_position.y + 4 }))) { setStatus('读取矿区地图'); launch('region', region); return; }
     if (s.has_pending_ore || w && w.pendingOre()) {
       var remain = Math.max(0, Number(s.dig_endtime) - seconds()), b = block(Number(s.cur_block_type) || kind(s.cur_position)) || {};
       if (remain > 0) {
@@ -844,7 +954,7 @@
     var picks = w && w.recovery ? w.recovery().count : s.dig_count;
     if (picks < s.golem_num + 1) { setStatus('补充矿镐'); if (!M.refillBlocked) launch('refill', refill); else M.next = Date.now() + 5000; return; }
     var rw = ruleWorld();
-    if ((rw.stream && rw.stream.events || []).some(function (e) { return pendingEncounter(e) || e.event_type === 1 && e.end_time <= seconds() || e.event_type === 3 && e.end_time > seconds() && e.position && rw.connected(e.position); })) { launch('random-event', randomEvent); return; }
+    if ((rw.stream && rw.stream.events || []).some(function (e) { return pendingEncounter(e) || e.event_type === 1 && e.end_time <= seconds(); })) { launch('random-event', randomEvent); return; }
     if (C.cfg.autoCaveBoss && s.cave_boss_lv > 0 && s.cave_boss_end_time > seconds() && C.resource('demon_medal') >= 2 && Date.now() >= (M.caveNext || 0)) { M.caveNext = Date.now() + 120000; launch('cave-boss', function () { return cave(99, s.cave_boss_lv); }); return; }
     if (!C.cfg.autoMine && !C.cfg.autoGolem && !C.cfg.autoBoss && ![40,41,42,43,44,45,48].some(allowedChest)) { setStatus('等待挖矿选项'); M.next = Date.now() + 1000; return; }
     var configKey = [C.cfg.autoMine,C.cfg.autoGolem,C.cfg.autoBoss,C.cfg.autoTreasureEvent,C.cfg.allowLongOre,C.cfg.autoMiningTnt,C.cfg.reserveTnt,C.cfg.miningTntMinSaving,C.cfg.horizontalMining,C.cfg.horizontalStartDepth,C.cfg.horizontalBandMinY,C.cfg.horizontalBandMaxY,C.cfg.workshopShallowMining,C.cfg.workshopDepth,C.cfg.workshopMinutes,C.cfg.skipOneDemonKeyChest,C.cfg.autoChest,C.cfg.autoChest40,C.cfg.autoChest41,C.cfg.autoChest42,C.cfg.autoChest43,C.cfg.autoChest44,C.cfg.autoChest45,C.cfg.autoChest48,s.pickaxe_id].join('|');
@@ -910,13 +1020,22 @@
       } else { M.lastQuery = 0; M.next = Date.now() + 2000; }
       return;
     }
+    var readyHunt = C.cfg.autoMine && C.cfg.autoTreasureEvent && connectedTreasureHunt();
+    if (readyHunt) {
+      launch('random-event', function () { return randomEvent(readyHunt); }); return;
+    }
     if (C.cfg.waitNightmareCooldown && M.nightmareUntil > seconds()) { M.wait = { operation: '梦魇冷却', seconds: Math.ceil(M.nightmareUntil - seconds()), state: '等待下次挑战' }; setStatus('等待梦魇冷却'); M.next = Date.now() + 500; return; }
     if (!C.cfg.autoMine) { setStatus('等待可见目标'); M.next = Date.now() + 1000; return; }
     var next = chooseExploration();
     if (next && next.needRegion && stream) {
-      M.shallowReqAt = Date.now();
-      setStatus('寻找 20–60 层的可用矿道', '工坊深度已满足，正在核对浅层通路');
-      launch('region-shallow', async function () {
+      if (next.boundary) {
+        M.exploreReqAt = Date.now();
+        setStatus('扩展前方矿区视野', '已到达加载边界，先读取前方区块');
+      } else {
+        M.shallowReqAt = Date.now();
+        setStatus('寻找 20–60 层的可用矿道', '工坊深度已满足，正在核对浅层通路');
+      }
+      launch(next.boundary ? 'region-boundary' : 'region-shallow', async function () {
         stream.expire(seconds());
         var req = stream.request(next.needRegion, 40, 40, seconds());
         M.lastRegion = Date.now();
@@ -932,9 +1051,25 @@
     }
     if (next && !next.needRegion) {
       var prevTip = M.exploreTip || s.cur_position;
-      if (prevTip && next.x !== prevTip.x) M.exploreDir = next.x > prevTip.x ? 1 : -1;
+      if (prevTip) {
+        var stepDist = Math.abs(next.x - prevTip.x) + Math.abs(next.y - prevTip.y);
+        if (stepDist <= 2 && stepDist > 0) {
+          M.exploreVec = { dx: Math.sign(next.x - prevTip.x), dy: Math.sign(next.y - prevTip.y) };
+          if (next.x !== prevTip.x) M.exploreDir = next.x > prevTip.x ? 1 : -1;
+        } else if (stepDist > 2) {
+          M.exploreVec = null;
+        }
+      }
       M.exploreTip = { x: next.x, y: next.y };
-      setStatus(next.mode === 'shallow' ? '浅层刷怪 (20–60 层)' : next.mode === 'horizontal' || next.mode === 'band' ? '横向挖矿' : next.mode === 'descent' ? '向深处挖掘' : '开拓矿区');
+      if (next.treasureHunt) {
+        var hunt = next.treasureHunt;
+        M.route = { label: '藏宝图', x: hunt.position.x, y: hunt.position.y,
+          target: { x: hunt.position.x, y: hunt.position.y },
+          step: { x: next.x, y: next.y, kind: next.kind }, reason: 'active_treasure_hunt',
+          cuts: 0, tnt: 0, nextX: next.x, nextY: next.y, blast: false };
+        setStatus('前往藏宝图', '坐标 ' + hunt.position.x + ':' + hunt.position.y
+          + ' · 剩余 ' + Math.max(0, Math.floor(Number(hunt.end_time) - seconds())) + ' 秒');
+      } else setStatus(next.mode === 'shallow' ? '浅层刷怪 (20–60 层)' : next.mode === 'horizontal' || next.mode === 'band' ? '横向挖矿' : next.mode === 'descent' ? '向深处挖掘' : '开拓矿区');
       launch('dig', function () { return dig(next); });
     }
     else { setStatus('等待可挖地形', '地图未加载或当前矿镐不可破坏'); M.lastQuery = 0; M.next = Date.now() + 1500; }

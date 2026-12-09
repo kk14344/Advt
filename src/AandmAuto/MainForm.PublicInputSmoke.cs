@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
@@ -31,37 +31,30 @@ namespace AandmAuto
                     var probe=json.Deserialize<Dictionary<string,object>>(stateRaw);
                     if(probe!=null)foreach(var pair in probe)report[pair.Key]=pair.Value;
 
-                    string pointerJs=@"(function(){
-                        var c=document.querySelector('canvas');
-                        if(!c)return {ok:false,error:'no canvas',pointer_events:0};
-                        var r=c.getBoundingClientRect();
-                        var x=r.left+16,y=r.top+r.height-16;
-                        var got=0;
-                        var onUp=function(){got++;};
-                        c.addEventListener('pointerup',onUp);
-                        var saved=c.setPointerCapture;
-                        var had=Object.prototype.hasOwnProperty.call(c,'setPointerCapture');
-                        c.setPointerCapture=function(){};
-                        try{
-                            c.dispatchEvent(new PointerEvent('pointerdown',{bubbles:true,cancelable:true,clientX:x,clientY:y,pointerId:7,pointerType:'touch',isPrimary:true,button:0,buttons:1,pressure:0.5}));
-                            c.dispatchEvent(new PointerEvent('pointerup',{bubbles:true,cancelable:true,clientX:x,clientY:y,pointerId:7,pointerType:'touch',isPrimary:true,button:0,buttons:0,pressure:0}));
-                            return {ok:true,pointer_events:got};
-                        }catch(e){return {ok:false,error:String(e&&e.message||e),pointer_events:got};}
-                        finally{
-                            c.removeEventListener('pointerup',onUp);
-                            if(had)c.setPointerCapture=saved;else{try{delete c.setPointerCapture;}catch(e){}}
-                        }
-                    })()";
-                    string pointerRaw=await ExecuteScriptAsync(pointerJs);
-                    var pointer=json.Deserialize<Dictionary<string,object>>(pointerRaw);
-                    report["pointer_dispatch"]=pointer!=null&&pointer.ContainsKey("ok")&&Convert.ToBoolean(pointer["ok"]);
-                    if(pointer!=null&&pointer.ContainsKey("pointer_events"))report["pointer_events"]=pointer["pointer_events"];
+                    // Send browser mouse input at viewport coordinates so overlays participate in hit testing.
+                    string sample = await ExecuteScriptAsync(@"(function(){
+                        var c=document.querySelector('canvas'), r=c.getBoundingClientRect();
+                        var x=Math.round(r.left+r.width/2),y=Math.round(r.top+r.height*0.9);
+                        window.__mwaTestMouseUp=0;
+                        c.addEventListener('pointerup',function(e){if(e.isTrusted && e.pointerType==='mouse') window.__mwaTestMouseUp++;},{once:true});
+                        return {x:x,y:y,canvasHit:document.elementFromPoint(x,y)===c};
+                    })()");
+                    var point=json.Deserialize<Dictionary<string,object>>(sample);
+                    report["canvasHit"]=point["canvasHit"];
+                    if(Convert.ToBoolean(point["canvasHit"]) && Convert.ToString(report["scene"])=="login")
+                    {
+                        foreach(string eventType in new[]{"mousePressed","mouseReleased"})
+                            await webView.CoreWebView2.CallDevToolsProtocolMethodAsync("Input.dispatchMouseEvent",
+                                json.Serialize(new {type=eventType,x=point["x"],y=point["y"],button="left",buttons=eventType=="mousePressed"?1:0,clickCount=1}));
+                        report["pointer_events"]=Convert.ToInt32(await ExecuteScriptAsync("window.__mwaTestMouseUp"));
+                        report["pointer_dispatch"]=true;
+                    }
                 }
             }
             catch(Exception ex){error=ex.ToString();}
             bool dispatchOk=report.ContainsKey("pointer_dispatch")&&Convert.ToBoolean(report["pointer_dispatch"]);
             int pointerEvents=report.ContainsKey("pointer_events")?Convert.ToInt32(report["pointer_events"]):0;
-            report["pointerFallbackReachedEngine"]=pointerEvents>0;
+            report["trustedMouseUpReachedCanvas"]=pointerEvents>0;
             report["result"]=(ready&&dispatchOk&&pointerEvents>0&&error.Length==0)?"passed":"failed";
             report["note"]="public client, login scene only; no account and no game task";
             report["error"]=error;

@@ -159,8 +159,8 @@ namespace AandmAuto
                 }
                 if(dialog.ShowDialog(this)!=DialogResult.Retry||AnyTaskRunning())return;
             }
-            var scope=prior.rows.Where(x=>x.retry).ToDictionary(x=>x.key,x=>true);
-var command=json.Serialize(new { account = prior.account, day = prior.day, scope = scope.Keys.ToArray() });
+            var scope=prior.rows.Where(x=>x.retry).Select(x=>x.key).Distinct().ToArray();
+var command=json.Serialize(new { account = prior.account, day = prior.day, scope = scope });
             await StartDailyAsync(false,command);
         }
 

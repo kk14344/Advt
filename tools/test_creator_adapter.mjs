@@ -76,14 +76,14 @@ export function nativeModules() {
   native = { get, filename, metadata: context.__CREATOR_NATIVE_FIXTURE_META, loaded: () => [...instances.keys()] }; return native;
 }
 
-const EMPTY = new Set(('query_daily query_liveness_info query_mail_info query_vip query_resource_list query_troop_info query_user_base_info query_mining_info query_mining_project query_escort_info query_escort_times query_mine_info query_all_mine_rewards query_cultivation_info query_arena_rival query_vanity_maze_states query_vanity_troop query_vanity_goods query_guild query_guild_boss_info query_destiny_weapon query_weapon_star_info query_rune_loadouts query_rune_info query_social_info query_bag_info query_merchant query_resource_recycle query_carnival_config query_carnival_info query_adventure_maze_list take_check_in_reward escort_receive_reward escort_start get_mining_project_reward query_cave_event_config_info query_expedition collect_dummy').split(' '));
+const EMPTY = new Set(('query_daily query_liveness_info query_mail_info query_vip query_resource_list query_troop_info query_user_base_info query_mining_info query_mining_project query_escort_info query_escort_times query_mine_info query_all_mine_rewards query_cultivation_info query_arena_rival query_vanity_maze_states query_vanity_troop query_vanity_goods query_guild query_guild_boss_info query_destiny_weapon query_weapon_star_info query_rune_loadouts query_rune_info query_social_info query_bag_info query_merchant query_resource_recycle query_carnival_config query_carnival_info query_adventure_maze_list take_check_in_reward escort_receive_reward escort_start get_mining_project_reward query_cave_event_config_info query_campaign_info query_expedition collect_dummy').split(' '));
 const BODY = {
   dig_block: ['position', 'open_random_event'], collect_mine: ['x', 'y'], query_golem_info: ['x', 'y'], use_tnt: [],
   use_mining_tool: ['resource_id', 'num'], refresh_mining_area: ['golem_lv'],
   take_daily_prayer: ['index'], take_daily_alchemy: ['index'], open_mail: ['id'], take_vip_reward: ['vip_type'],
   add_mining_project: ['id'], challenge_arena_rival: ['rival_pos'], solve_cave_event: ['cave_type', 'cave_lv'], challenge_cave_boss: [], unlock_cave_boss: [],
   mine_receive_reward: ['mine_index'], mine_start: ['mine_index', 'mine_level'], guild_boss_challenge: ['boss_id'],
-  query_campaign_level: ['campaign_id'], battle_campaign: ['level_id'], buy_campaign_overtime: [],
+  expedition_fight: ['enemy_id'], query_campaign_level: ['campaign_id'], battle_campaign: ['level_id'], buy_campaign_overtime: [],
   get_liveness_reward: ['liveness_id'], get_activity_reward: ['index'],
   take_fund_profit: ['key', 'step', 'exchange_id'], take_carnival_reward: ['key', 'step', 'exchange_id'],
   add_material: ['materials'], resource_recycle_click_finish: ['click_times'],
@@ -213,7 +213,7 @@ test('default native rules are reproducible repository fixtures', () => {
   assert.equal(source.metadata.modules.length, 17);
 });
 test('bridge identity, ready and exact C# snapshot DTO', () => {
-  const r = runtime(), a = r.api; assert.equal(a.version, '1.1.2'); assert.equal(a.backend, 'creator-3.8.8'); assert.equal(a.ready(), true);
+  const r = runtime(), a = r.api; assert.equal(a.version, '1.1.3'); assert.equal(a.backend, 'creator-3.8.8'); assert.equal(a.ready(), true);
   const s = a.snapshot(); for (const key of ['ready', 'backend', 'enabled', 'status', 'detail', 'stats', 'mining', 'mine', 'miningStats', 'miningWait', 'miningRoute', 'dailyReview', 'guildBossDone', 'encounterClearDays', 'spendTotal', 'auditSeq', 'logs', 'logSeq', 'logEpoch', 'allLogs', 'cfg', 'appCfg']) assert.ok(key in s, 'missing DTO ' + key);
   eq(Object.keys(s.stats).sort(), ['boss', 'chest', 'dig', 'golem', 'lose', 'mine', 'win']); assert.doesNotThrow(() => JSON.stringify(s));
   r.mount(false); assert.equal(a.ready(), false); assert.equal(a.start().ok, false);
@@ -295,6 +295,63 @@ test('mining uses zero-origin coordinates and ignores unseen/disconnected tempti
   const r = miningFixture({ info: { block_list: [{ x: 0, y: 0, kind: 1 }, { x: -1, y: 0, kind: 2 }, { x: 10, y: 10, kind: 3 }] } });
   await r.pumpMining(); eq(r.calls('dig_block')[0]?.body, { position: { x: -1, y: 0 }, open_random_event: true }); assert.equal(r.maxInFlight, 1);
 });
+test('active treasure hunt steers away from natural exploration and settles beside its cell', async () => {
+  const r = miningFixture({ info: { dig_depth: 10 } });
+  const event = { event_type: 3, occupy_type: 2, position: { x: -6, y: 0 }, end_time: r.session.now() + 600 };
+  const map = new Map([['0:0', { x: 0, y: 0, kind: 1 }], ['1:0', { x: 1, y: 0, kind: 2 }]]);
+  for (let x = -1; x >= -6; x--) map.set(x + ':0', { x, y: 0, kind: 2 });
+  r.info.random_event_list = [event];
+  r.info.block_list = Array.from(map.values());
+  r.set('query_mining_info', r.info);
+  Object.assign(r.C.cfg, { enabled: true, autoMine: true, autoTreasureEvent: true, autoGolem: false,
+    autoBoss: false, workshopShallowMining: false, horizontalMining: false, autoUseMiningBag: false, autoUseEarthHeart: false });
+  const dug = [], finished = [];
+  r.on('dig_block', body => {
+    const p = body.position; dug.push({ x: p.x, y: p.y });
+    map.set(p.x + ':' + p.y, { x: p.x, y: p.y, kind: 1 });
+    r.info.cur_position = p; r.info.cur_block_type = 1; r.info.dig_count--;
+    r.info.block_list = Array.from(map.values()); r.set('query_mining_info', r.info);
+    return { result: 'success', cur_position: p, dig_count: r.info.dig_count, block_list: r.info.block_list };
+  });
+  const originalMod = r.C.mod;
+  r.C.mod = name => name === 'MiningEncounters' ? { MiningEncounters: class {
+    finish(current) { return { id: 'hunt.finish', name: 'finish_random_event', body: { random_event: current }, reads: [], validate() {} }; }
+  } } : originalMod(name);
+  r.on('finish_random_event', body => {
+    finished.push(body.random_event);
+    r.info.random_event_list = []; r.set('query_mining_info', r.info);
+    return { result: 'success', random_event: body.random_event };
+  });
+
+  // First tick reads the initial snapshot. The next action must head west,
+  // against the normal eastward exploration bias, and must never dig the map cell.
+  r.C.tickOnce(); await flush(); await r.until(() => !r.C.miningRuntime.pending);
+  await r.clock.advance(40); r.C.tickOnce(); await flush(); await r.until(() => !r.C.miningRuntime.pending);
+  assert.equal(dug[0]?.x, -1, 'hunt guidance must beat the ordinary exploration direction');
+  assert.notDeepEqual(dug[0], event.position);
+  assert.equal(r.C.miningRuntime.status, '前往藏宝图');
+  assert.equal(r.C.miningRuntime.route.reason, 'active_treasure_hunt');
+
+  for (let i = 1; i < 8 && !finished.length; i++) {
+    await r.clock.advance(40); r.C.tickOnce(); await flush();
+    if (r.C.miningRuntime.pending) await r.until(() => !r.C.miningRuntime.pending);
+  }
+  assert.deepEqual(dug.slice(0, 5).map(p => p.x), [-1, -2, -3, -4, -5]);
+  assert.ok(!dug.some(p => p.x === event.position.x && p.y === event.position.y), 'never dig the treasure event cell');
+  assert.equal(finished.length, 1, 'settle the hunt as soon as its adjacent tunnel is connected');
+  assert.equal(finished[0].position.x, event.position.x);
+});
+test('expired or disabled treasure hunts leave ordinary exploration in control', async () => {
+  for (const [enabled, remaining] of [[true, -1], [true, 60], [false, 600]]) {
+    const r = miningFixture({ info: { block_list: [{ x: 0, y: 0, kind: 1 }, { x: 1, y: 0, kind: 2 }, { x: -1, y: 0, kind: 2 }] } });
+    r.info.random_event_list = [{ event_type: 3, position: { x: -5, y: 0 }, end_time: r.session.now() + remaining }];
+    r.set('query_mining_info', r.info);
+    Object.assign(r.C.cfg, { autoTreasureEvent: enabled, horizontalMining: false, workshopShallowMining: false });
+    await r.pumpMining();
+    eq(r.calls('dig_block')[0]?.body.position, { x: 1, y: 0 });
+    assert.equal(r.calls('finish_random_event').length, 0);
+  }
+});
 test('mining kill-first route digs the connected blocker before richer visible ore', async () => {
   const r = miningFixture({ info: { golem_num: 2, block_list: [{ x: 0, y: 0, kind: 1 }, { x: 1, y: 0, kind: 2 }, { x: 2, y: 0, kind: 27 }, { x: 0, y: 1, kind: 3 }] } });
   await r.pumpMining(); eq(r.calls('dig_block')[0]?.body.position, { x: 1, y: 0 });
@@ -353,9 +410,9 @@ test('Official resource table names mining stats without resource_info', () => {
   const r = runtime(); r.tables.set('resource', [{ ID: 7, name: 'copper' }]); r.C.miningRuntime.resources = { 7: 3 };
   eq(r.C.miningStats().list, [{ id: 7, num: 3, name: 'copper' }]);
 });
-test('Official Creator module set excludes PvP tools and keeps version 1.1.2', () => {
+test('Official Creator module set excludes PvP tools and keeps version 1.1.3', () => {
   const r = runtime();
-  assert.equal(r.api.version, '1.1.2'); assert.equal('pvp_deploy_start' in r.C.ops, false); assert.equal(typeof r.C.ops.daily_step, 'function');
+  assert.equal(r.api.version, '1.1.3'); assert.equal('pvp_deploy_start' in r.C.ops, false); assert.equal(typeof r.C.ops.daily_step, 'function');
 });
 
 export function dailyFixture(extra = {}) {
@@ -400,6 +457,13 @@ test('workshop collection uses queue head and empty claim body', async () => {
   const r = dailyFixture(); r.set('query_mining_info', { project_list: [{ id: 77, endtime: r.session.now() - 1 }], project_max_count: 1 });
   r.on('get_mining_project_reward', () => { r.set('query_mining_info', { project_list: [], project_max_count: 1 }); return { result: 'success', id: 77 }; });
   await task(r, 'workshop', { mode: 'collect' }); eq(r.calls('get_mining_project_reward')[0].body, {});
+});
+test('an omitted empty workshop queue can produce and verify an order', async () => {
+  const r = dailyFixture({resources:{tnt:20}}), info = {project_max_count:1, dig_depth:150, dig_count:100};
+  r.set('query_mining_info',info); r.tables.set('mining_quarry',[{ID:9,need_layer:150,need_time:120,dig_count:1,tnt_count:1}]);
+  r.C.cfg.reserveTnt=0;
+  r.on('add_mining_project',({id})=>{info.project_list=[{id,endtime:r.session.now()+60}];r.set('query_mining_info',info);return {result:'success',id};});
+  await task(r,'workshop',{mode:'both'});eq(r.calls('add_mining_project').map(x=>x.body.id),[9]);
 });
 test('workshop refuses production below reserved TNT', async () => {
   const r = dailyFixture(); r.set('query_mining_info', { project_list: [], project_max_count: 1, dig_depth: 150, dig_count: 100 });
@@ -533,6 +597,19 @@ test('native CaveRules daily path uses cave_type/cave_lv and exhausts only free 
   r.on('solve_cave_event', body => { info.cave_challenge_nums[body.cave_type - 1]--; r.set('query_mining_info', info); return { ...battleFixture, ...body }; });
   await task(r, 'daily', { scope: ['10'] });
   eq(r.calls('solve_cave_event').map(x => x.body), [{ cave_type: 1, cave_lv: 1 }]); assert.equal(r.calls('buy_cave_challenge').length, 0);
+});
+test('daily troll caves verify all three state decrements independently of check-in', async () => {
+  const r = dailyFixture();
+  r.C.cfg.spendAllowCaveBuy = false;
+  const info = { dig_count: 100, cave_levels: [1, 1, 1, 1, 1], cave_challenge_nums: [0, 0, 1, 1, 1] };
+  r.set('query_mining_info', info);
+  r.set('query_cave_event_config_info', { cave_open_config: Array.from({ length: 7 }, (_, i) => ({ day: i + 1, cave_types: [1, 2, 3, 4, 5] })) });
+  const world = { port: r.port, generation: 1, now: r.session.now, snapshot: info, consume() { this.snapshot = r.data.get('query_mining_info_ret'); }, result(reply) { assert.equal(reply.result, 'success'); }, query() { return { id: 'fixture.world.query', name: 'query_mining_info', body: {}, readonly: true, validate() { world.consume(); } }; } };
+  r.app.miningWorld = world;
+  r.tables.set('cave_event', Array.from({ length: 5 }, (_, i) => ({ ID: i + 1, cave_type: i + 1, level: 1, pickaxe_count: 1, bp_limit: 1 })));
+  r.on('solve_cave_event', body => { info.cave_challenge_nums[body.cave_type - 1]--; r.set('query_mining_info', info); return { ...battleFixture, ...body }; });
+  await task(r, 'daily', { scope: ['9'] });
+  eq(r.calls('solve_cave_event').map(x => x.body), [3,4,5].map(t=>({cave_type:t,cave_lv:1}))); assert.equal(r.calls('query_daily').length, 0);
 });
 
 function voidFixture(state = 2) {
@@ -1145,9 +1222,82 @@ test('a step that already sent a write still aborts the daily', async () => {
   assert.equal(r.calls('take_check_in_reward').length, 0, 'no later step may run after an uncertain write');
   const mailRow = out.dailyReport.rows.find(row => row.name === 'dailyMail');
   assert.equal(mailRow.status, '未确认');
+  assert.equal(out.dailyReport.rows.find(row=>row.key==='checkin_all').retry, true);
   assert.equal(mailRow.retry, false, 'an uncertain write must not be marked retryable');
 });
 
+test('daily claims live-shaped activity thresholds before possible mail failure', async () => {
+  const r=dailyFixture(), info={current_activity:85,liveness_list:[],receive_list:[1,2,3]};
+  r.set('query_liveness_info',info);
+  r.on('get_activity_reward', ({index})=>{assert.ok(info.receive_list.includes(index));info.receive_list=info.receive_list.filter(i=>i!==index);r.set('query_liveness_info',info);return {result:'success',index};});
+  r.set('query_mail_info',{mail_list:[{id:901,mark_read:false}]});r.on('open_mail',{result:'success',id:902});
+  await task(r,'daily',{},true);
+  eq(r.calls('get_activity_reward').map(x=>x.body.index),[1,2,3]);
+  eq(r.data.get('query_liveness_info_ret').receive_list,[]);
+});
+test('official friend list with omitted empty gift record sends once and confirms the recipient', async()=>{
+  const r=dailyFixture(), social={friends:[{user_id:'u'}],send_gift_times:[0],max_daily_friendship_pt:1000,daily_friendship_pt:50};
+  r.set('query_social_info',social); r.on('send_gift',({user_id})=>{social.daily_friend_gift=[user_id];r.set('query_social_info',social);return {result:'success',user_id};});
+  await task(r,'daily',{scope:['gift_all']});eq(r.calls('send_gift').map(x=>x.body.user_id),['u']);
+});
+test('daily campaign and expedition fight with current opponents and verified counters',async()=>{
+  const r=dailyFixture();
+  const campaign={cur_campaign_id:3,challenge_num:1,end_time:r.session.now()+1200};
+  const expedition={season_begin_time:10,reduce_challenge_times:2,reduce_search_times:1};
+  const descriptor=(name,body={},readonly=false)=>({id:name,name,body,readonly});
+  r.modules.set('CampaignRules',{CampaignRules:class {
+    query(){return descriptor('query_campaign_info',{},true);} gate(){return '';}
+    fight(level_id){return descriptor('battle_campaign',{level_id});}
+  }});
+  r.modules.set('ExpeditionRules',{ExpeditionRules:class {
+    query(){return descriptor('query_expedition',{},true);} gate(){return '';}
+    state(){return {...expedition};} enemies(){return [{enemy_id:1}];} refresh(){return descriptor('refresh_expedition_search');}
+    fight(enemy){return descriptor('expedition_fight',enemy);}
+  }});
+  r.tables.set('pvp_ladder_grouping',[{ID:1}]);r.tables.set('pvp_ladder_num',[{ID:1}]);
+  r.set('query_campaign_info',campaign);r.set('query_campaign_level',{level_info_list:[{level_id:7,status:'open',next_battle_time:0}]});
+  r.on('battle_campaign',()=>{campaign.challenge_num--;r.set('query_campaign_info',campaign);return {result:'success',is_winner:true};});
+  r.on('refresh_expedition_search',()=>{expedition.reduce_search_times--;return {result:'success'};});
+  r.set('query_expedition',{result:'success'});r.on('expedition_fight',()=>{expedition.reduce_challenge_times--;return {result:'success'};});
+  await task(r,'daily',{scope:['events_enabled']});
+  eq(r.calls('battle_campaign').map(x=>x.body.level_id),[7]);eq(r.calls('expedition_fight').map(x=>x.body.enemy_id),[1,1]);assert.equal(expedition.reduce_search_times,0);
+  assert.equal(campaign.challenge_num,0);assert.equal(expedition.reduce_challenge_times,0);
+});
+test('first read failure still permits the next daily step', async () => {
+  const r = dailyFixture();
+  r.on('query_mail_info', () => { throw new Error('mail data unavailable'); });
+  r.on('take_check_in_reward', { result: 'success', mark: 1, check_in_count: 3 });
+  const out = await task(r, 'daily', { scope: ['dailyMail', 'dailyCheckinAll'] });
+  assert.equal(out.dailyReport.rows[0].retry, true);
+  assert.equal(r.calls('take_check_in_reward').length, 1);
+});
+test('escort receipt issue needs matching target and exact spent attempt before continuing', async () => {
+  for (const mode of ['unconfirmed', 'receipt_issue', 'stale_list']) {
+    const confirmed = mode !== 'unconfirmed';
+    const r = dailyFixture();
+    for (const key of ['tramcar', 'tramcar_buy_escort', 'tramcar_buy_rob']) r.tables.set(key, [{ ID: 1 }]);
+    r.set('query_escort_info', {escort_info:{refresh_rob_target_time:r.session.now()+900}});
+    r.set('query_escort_times', {escort_times:{remain_rob:2}});
+    r.set('query_rob_target_list', {rob_target_list:[{user_id:'u',escort_end_time:r.session.now()+60,tramcar_id:3}]});
+    r.modules.set('EscortRules', {EscortRules: class {
+      query(){return {name:'query_escort_info',id:'escort.query',readonly:true};}
+      rob(){return {name:'escort_rob_target',id:'escort.rob.u',body:{target_user_id:'u'}};}
+    }});
+    let submitted=0, sequence=0;
+    r.controller.gameplay = p => {
+      const out = {id:p.id,sequence:++sequence,body:{result:'success'}};
+      if (!p.readonly) {
+        submitted++; out.body.target_user_id='u'; out.body.is_winner=true;
+        if (mode !== 'stale_list') out.receipt={issue:'领取确认与奖励明细不一致'};
+      }
+      r.controller.gameplayOutcome=out;
+    };
+    r.on('query_escort_times', {escort_times:{remain_rob:confirmed?1:2}});
+    const out=await task(r,'daily',{scope:['14','rewards']}, !confirmed);
+    assert.equal(submitted,1);
+    assert.equal(out.dailyReport.rows.find(row=>row.key==='rewards').status, confirmed ? '已处理' : '未执行');
+  }
+});
 test('a read-only step failure is recorded and the daily continues', async () => {
   const r = dailyFixture();
   // A pre-write read failure: no mutation was dispatched, so the step may be
@@ -1161,6 +1311,171 @@ test('a read-only step failure is recorded and the daily continues', async () =>
   assert.ok(vipRow, 'the failed step must still be reported');
   assert.notEqual(vipRow.status, '已处理');
   assert.ok(vipRow.retry, 'a recoverable read failure must be retryable');
+});
+test('exploration ignores unloaded chunk-edge fake fog and expands boundary only when loaded fog dries up', async () => {
+  function setupWorld(interiorHasFog) {
+    const r = runtime();
+    const tiles = new Map();
+    const regions = [{ left: -40, right: 40, top: 0, bottom: 80 }];
+    // Horizontal dug tunnel from x=-39..9 at y=40 with revealed walls above/below.
+    for (let x = -40; x <= 10; x++) {
+      for (let dy = -2; dy <= 2; dy++) tiles.set(x + ':' + (40 + dy), { x, y: 40 + dy, kind: 2 });
+    }
+    for (let x = -39; x <= 9; x++) tiles.set(x + ':40', { x, y: 40, kind: 1 });
+    // (-40, 40) sits right on left=-40 edge (5 unloaded neighbors x<-40);
+    // (10, 40) sits inside loaded region. When interiorHasFog=true, x>10 is genuine fog;
+    // when interiorHasFog=false, fill x=11..12 so interior has 0 real fog.
+    if (!interiorHasFog) {
+      for (let x = 11; x <= 12; x++) {
+        for (let dy = -2; dy <= 2; dy++) tiles.set(x + ':' + (40 + dy), { x, y: 40 + dy, kind: 2 });
+      }
+      for (let x = -40; x <= 12; x++) {
+        for (const dy of [-3, 3, -4, 4]) tiles.set(x + ':' + (40 + dy), { x, y: 40 + dy, kind: 2 });
+      }
+    }
+    const blocks = new Map([
+      [1, { ID: 1, collect_type: 0, destroy_level: 0, need_time1: 0 }],
+      [2, { ID: 2, collect_type: 0, destroy_level: 1, need_time1: 0.2 }]
+    ]);
+    const snapshot = { cur_position: { x: 0, y: 40 }, cur_block_type: 1, pickaxe_id: 1, dig_count: 30, dig_max_count: 50, golem_num: 0, golem_lv: 1, dig_depth: 150, dig_endtime: 0, refresh_time: 1, has_pending_ore: false };
+    const requested = [];
+    const world = {
+      generation: 1, revision: 1, animationUntil: 0, snapshot, blocks,
+      block: k => blocks.get(k), pick: () => ({ ID: 1, efficiency: 1, destroy_level: 10 }), duration: k => (blocks.get(k) || {}).need_time1 || 0.2,
+      stream: {
+        revision: 1, tiles, events: [], regions,
+        get: (x, y) => (tiles.get(x + ':' + y) || {}).kind,
+        loaded: rect => regions.some(rg => rect.left >= rg.left && rect.right <= rg.right && rect.top >= rg.top && rect.bottom <= rg.bottom),
+        expire() {},
+        request(pos) { const req = { position: pos, half_width: 40, half_height: 40, request_id: 91 }; requested.push(req); return req; },
+        receive() {}, fail() {}
+      },
+      consume() {}, pendingOre: () => false, recovery: () => ({ count: snapshot.dig_count }),
+      dig(p) { return { id: 'world.dig.' + p.x, name: 'dig_block', body: { position: p, open_random_event: true }, validate() { snapshot.cur_position = p; } }; }
+    };
+    r.miningView.world = world;
+    r.tables.set('mining_pickaxe', [{ ID: 1, efficiency: 1, destroy_level: 10 }]);
+    r.tables.set('mining_dig_info', Array.from(blocks.values()));
+    r.tables.set('mining_quarry', [{ ID: 1, need_layer: 120, need_time: 120 }]);
+    r.set('query_mining_info', snapshot);
+    r.on('dig_block', body => ({ result: 'success', cur_position: body.position, dig_count: 29, dig_endtime: 1 }));
+    r.on('query_mining_block_info', body => ({ request_id: body.request_id, is_finish_query: true }));
+    Object.assign(r.C.cfg, { enabled: true, autoMine: true, workshopShallowMining: true, workshopDepth: 150, workshopMinutes: 120, allowLongOre: false, autoUseMiningBag: false, autoUseEarthHeart: false });
+    return { r, requested };
+  }
+  // Case A: real loaded fog at (10,40) MUST beat fake chunk-edge fog at (-40,40).
+  const a = setupWorld(true);
+  a.r.C.tickOnce(); await flush(); await a.r.clock.advance(40);
+  a.r.C.tickOnce(); await flush(); await a.r.until(() => a.r.calls('dig_block').length === 1 && !a.r.C.miningRuntime.pending);
+  eq(a.r.calls('dig_block')[0].body.position, { x: 10, y: 40 });
+  // Case B: when loaded interior has 0 real fog, fetch boundary region around (-40,40) instead of blindly digging it.
+  const b = setupWorld(false);
+  b.r.C.tickOnce(); await flush(); await b.r.clock.advance(40);
+  b.r.C.tickOnce(); await flush(); await b.r.until(() => b.r.calls('query_mining_block_info').length === 1 && !b.r.C.miningRuntime.pending);
+  assert.equal(b.r.calls('dig_block').length, 0);
+  eq(b.r.calls('query_mining_block_info')[0].body.position, { x: -40, y: 40 });
+});
+test('exploration sticks to active tunnel tip instead of jumping 29 tiles away, and switches when tip dries up', async () => {
+  function runCase(tipHasRealFog) {
+    const r = runtime();
+    const tiles = new Map();
+    const regions = [{ left: -40, right: 40, top: 0, bottom: 80 }];
+    // Horizontal corridor at y=37 connecting x=-11..17, plus vertical tunnel at x=17 down to y=54.
+    for (let x = -12; x <= 19; x++) {
+      for (let dy = -2; dy <= 2; dy++) tiles.set(x + ':' + (37 + dy), { x, y: 37 + dy, kind: 2 });
+    }
+    for (let x = -11; x <= 17; x++) tiles.set(x + ':37', { x, y: 37, kind: 1 });
+    for (let y = 38; y <= 55; y++) {
+      for (let dx = -2; dx <= 2; dx++) tiles.set((17 + dx) + ':' + y, { x: 17 + dx, y, kind: 2 });
+    }
+    for (let y = 38; y <= 54; y++) tiles.set('17:' + y, { x: 17, y, kind: 1 });
+    // Clear fog ahead of (-12, 37) (leftward x=-13..-14 empty = 5 real fog tiles).
+    // At tip (17, 55): if tipHasRealFog=true, fill (16,56) so (17,55) has exactly 3 real fog tiles
+    // ((17,56),(17,57),(18,56) -> >= 3, so tunnel stickiness keeps us on the active tunnel instead of jumping);
+    // if tipHasRealFog=false, fill y=56..57 so tip drops to 0 real fog and MUST switch!
+    if (tipHasRealFog) {
+      tiles.set('16:56', { x: 16, y: 56, kind: 2 });
+    } else {
+      for (let y = 56; y <= 57; y++) for (let dx = -2; dx <= 2; dx++) tiles.set((17 + dx) + ':' + y, { x: 17 + dx, y, kind: 2 });
+    }
+    const blocks = new Map([
+      [1, { ID: 1, collect_type: 0, destroy_level: 0, need_time1: 0 }],
+      [2, { ID: 2, collect_type: 0, destroy_level: 1, need_time1: 0.2 }]
+    ]);
+    const snapshot = { cur_position: { x: 17, y: 54 }, cur_block_type: 1, pickaxe_id: 1, dig_count: 30, dig_max_count: 50, golem_num: 0, golem_lv: 1, dig_depth: 150, dig_endtime: 0, refresh_time: 1, has_pending_ore: false };
+    const world = {
+      generation: 1, revision: 1, animationUntil: 0, snapshot, blocks,
+      block: k => blocks.get(k), pick: () => ({ ID: 1, efficiency: 1, destroy_level: 10 }), duration: k => (blocks.get(k) || {}).need_time1 || 0.2,
+      stream: {
+        revision: 1, tiles, events: [], regions,
+        get: (x, y) => (tiles.get(x + ':' + y) || {}).kind,
+        loaded: rect => regions.some(rg => rect.left >= rg.left && rect.right <= rg.right && rect.top >= rg.top && rect.bottom <= rg.bottom)
+      },
+      consume() {}, pendingOre: () => false, recovery: () => ({ count: snapshot.dig_count }),
+      dig(p) { return { id: 'world.dig.' + p.x, name: 'dig_block', body: { position: p, open_random_event: true }, validate() { snapshot.cur_position = p; } }; }
+    };
+    r.miningView.world = world;
+    r.tables.set('mining_pickaxe', [{ ID: 1, efficiency: 1, destroy_level: 10 }]);
+    r.tables.set('mining_dig_info', Array.from(blocks.values()));
+    r.tables.set('mining_quarry', [{ ID: 1, need_layer: 120, need_time: 120 }]);
+    r.set('query_mining_info', snapshot);
+    r.on('dig_block', body => ({ result: 'success', cur_position: body.position, dig_count: 29, dig_endtime: 1 }));
+    Object.assign(r.C.cfg, { enabled: true, autoMine: true, workshopShallowMining: true, workshopDepth: 150, workshopMinutes: 120, allowLongOre: false, autoUseMiningBag: false, autoUseEarthHeart: false });
+    // Mirror live log state: exploreDir = -1 (previously came from right) while digging straight down at (17, 54).
+    r.C.miningRuntime.exploreTip = { x: 17, y: 54 };
+    r.C.miningRuntime.exploreDir = -1;
+    r.C.miningRuntime.exploreVec = { dx: 0, dy: 1 };
+    return r;
+  }
+  const stay = runCase(true);
+  stay.C.tickOnce(); await flush(); await stay.clock.advance(40);
+  stay.C.tickOnce(); await flush(); await stay.until(() => stay.calls('dig_block').length === 1 && !stay.C.miningRuntime.pending);
+  eq(stay.calls('dig_block')[0].body.position, { x: 17, y: 55 });
+
+  const switchTip = runCase(false);
+  switchTip.C.tickOnce(); await flush(); await switchTip.clock.advance(40);
+  switchTip.C.tickOnce(); await flush(); await switchTip.until(() => switchTip.calls('dig_block').length === 1 && !switchTip.C.miningRuntime.pending);
+  eq(switchTip.calls('dig_block')[0].body.position, { x: -12, y: 37 });
+});
+test('exploration avoids slow >1s non-gem ores when instant-dig blocks can still reveal fog', async () => {
+  const r = runtime();
+  const tiles = new Map();
+  const regions = [{ left: -40, right: 40, top: 0, bottom: 80 }];
+  for (let x = -2; x <= 4; x++) for (let y = 32; y <= 38; y++) tiles.set(x + ':' + y, { x, y, kind: 2 });
+  for (let x = 0; x <= 3; x++) tiles.set(x + ':35', { x, y: 35, kind: 1 });
+  // (4, 35) is a 4s non-gem slow ore with 5 fog tiles ahead (x=5..6 empty);
+  // (3, 36) is 0.2s dirt with only 2 fog tiles (y=37 at x=2,3), so ONLY the slow-ore penalty makes (3,36) win.
+  tiles.set('4:35', { x: 4, y: 35, kind: 10 });
+  tiles.set('3:36', { x: 3, y: 36, kind: 2 });
+  tiles.set('5:36', { x: 5, y: 36, kind: 2 });
+  tiles.delete('3:37'); tiles.delete('2:37'); // exactly 2 real fog tiles around (3,36)
+  const blocks = new Map([
+    [1, { ID: 1, collect_type: 0, destroy_level: 0, need_time1: 0 }],
+    [2, { ID: 2, collect_type: 0, destroy_level: 1, need_time1: 0.2 }],
+    [10, { ID: 10, collect_type: 1, destroy_level: 1, need_time1: 4 }]
+  ]);
+  const snapshot = { cur_position: { x: 3, y: 35 }, cur_block_type: 1, pickaxe_id: 1, dig_count: 30, dig_max_count: 50, golem_num: 0, golem_lv: 1, dig_depth: 150, dig_endtime: 0, refresh_time: 1, has_pending_ore: false };
+  const world = {
+    generation: 1, revision: 1, animationUntil: 0, snapshot, blocks,
+    block: k => blocks.get(k), pick: () => ({ ID: 1, efficiency: 1, destroy_level: 10 }), duration: k => (blocks.get(k) || {}).need_time1 || 0.2,
+    stream: {
+      revision: 1, tiles, events: [], regions,
+      get: (x, y) => (tiles.get(x + ':' + y) || {}).kind,
+      loaded: rect => regions.some(rg => rect.left >= rg.left && rect.right <= rg.right && rect.top >= rg.top && rect.bottom <= rg.bottom)
+    },
+    consume() {}, pendingOre: () => false, recovery: () => ({ count: snapshot.dig_count }),
+    dig(p) { return { id: 'world.dig.' + p.x, name: 'dig_block', body: { position: p, open_random_event: true }, validate() { snapshot.cur_position = p; } }; }
+  };
+  r.miningView.world = world;
+  r.tables.set('mining_pickaxe', [{ ID: 1, efficiency: 1, destroy_level: 10 }]);
+  r.tables.set('mining_dig_info', Array.from(blocks.values()));
+  r.tables.set('mining_quarry', [{ ID: 1, need_layer: 120, need_time: 120 }]);
+  r.set('query_mining_info', snapshot);
+  r.on('dig_block', body => ({ result: 'success', cur_position: body.position, dig_count: 29, dig_endtime: 1 }));
+  Object.assign(r.C.cfg, { enabled: true, autoMine: true, workshopShallowMining: true, workshopDepth: 150, workshopMinutes: 120, allowLongOre: false, autoUseMiningBag: false, autoUseEarthHeart: false });
+  r.C.tickOnce(); await flush(); await r.clock.advance(40);
+  r.C.tickOnce(); await flush(); await r.until(() => r.calls('dig_block').length === 1 && !r.C.miningRuntime.pending);
+  eq(r.calls('dig_block')[0].body.position, { x: 3, y: 36 });
 });
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await runTests(tests, 'Creator adapter');

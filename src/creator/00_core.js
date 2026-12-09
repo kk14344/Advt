@@ -1,7 +1,7 @@
 (function () {
   'use strict';
   var C = window.__MWA_CREATOR = window.__MWA_CREATOR || {};
-  C.VERSION = '1.1.2';
+  C.VERSION = '1.1.3';
   C.ops = C.ops || {};
   C.tickHandlers = C.tickHandlers || [];
   C.logs = C.logs || []; C.logSeq = C.logSeq || 0; C.logEpoch = C.logEpoch || (Date.now() % 2147483646 + 1);
@@ -367,10 +367,8 @@
     var title = findChildNode(dialog, 'title_name');
     var label = title && title.getComponent && cc && cc.Label && title.getComponent(cc.Label);
     var text = label && typeof label.string === 'string' ? label.string : '';
-    // A named Adventure dialog is sufficient when the runtime does not expose
-    // cc.Label to the bridge; when it does, require the screenshot's target
-    // title so unrelated manual event sheets remain untouched.
-    return !label || text.replace(/\s+/g, '') === '魔魔LV30';
+    // This button can spend currency. Wait for a readable matching title.
+    return text.replace(/\s+/g, '') === '魔魔LV30';
   }
   function closeBattleView(view) {
     if (!view || view.closed || typeof view.close !== 'function') return;

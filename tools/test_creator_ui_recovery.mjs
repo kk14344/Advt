@@ -24,6 +24,16 @@ test('adventure event confirm dialog is clicked, never destroyed', async () => {
   assert.equal(confirm.emits, 0, 'manual event dialog must remain untouched');
   r.C.cfg.enabled = true;
   r.C.dismissBlockingPopups();
+  assert.equal(confirm.emits, 0, 'unknown title must not authorize a paid action');
+  r.cc.Label = class {};
+  const label = { string: '其他冒险' }, title = popupNode('title_name');
+  title.getComponent = type => type === r.cc.Label ? label : null;
+  dialog.children.push(title);
+  r.C.dismissBlockingPopups();
+  assert.equal(confirm.emits, 0, 'unrelated event stays manual');
+  label.string = '魔魔 LV30';
+  r.C.dismissBlockingPopups();
+  r.C.dismissBlockingPopups();
   assert.equal(confirm.emits, 1, 'automation must click the native event confirm button');
   assert.equal(dialog.active, true, 'confirm dialog owns its own native destroy lifecycle');
 });

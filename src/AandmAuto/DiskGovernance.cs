@@ -333,7 +333,9 @@ namespace AandmAuto
 				{
 					if (TryDeleteFile(file)) deleted++;
 				}
-				foreach (string sub in Directory.GetDirectories(dir, "*", SearchOption.AllDirectories))
+				string[] subs = Directory.GetDirectories(dir, "*", SearchOption.AllDirectories);
+				Array.Sort(subs, delegate(string a, string b) { return b.Length.CompareTo(a.Length); });
+				foreach (string sub in subs)
 				{
 					try { if (Directory.GetFiles(sub).Length == 0 && Directory.GetDirectories(sub).Length == 0) Directory.Delete(sub, false); }
 					catch { }

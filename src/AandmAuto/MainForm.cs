@@ -1278,6 +1278,55 @@ namespace AandmAuto
 			return raw.Trim('"');
 		}
 
+		private void RunStartupPreloadIfNeeded(string cacheRoot)
+		{
+#if TEST_PVP_EDITION
+			return;
+#else
+			if (previewMode || Program.ScheduledLaunch || Program.QuietResourceTest || IsDisposed) return;
+			if (Environment.GetEnvironmentVariable("AANDM_SMOKE") == "1" ||
+				Environment.GetEnvironmentVariable("AANDM_MULTI_SMOKE") == "1" ||
+				Environment.GetEnvironmentVariable("AANDM_PUBLIC_SMOKE") == "1" ||
+				Environment.GetEnvironmentVariable("AANDM_BACKGROUND_SMOKE") == "1" ||
+				Environment.GetEnvironmentVariable("AANDM_DISABLE_BOOTSTRAP_CACHE") == "1" ||
+				Environment.GetEnvironmentVariable("AANDM_DISABLE_PRELOAD") == "1" ||
+				!string.IsNullOrEmpty(Environment.GetEnvironmentVariable("AANDM_BOOTSTRAP_FIXTURE_PORT")))
+			{
+				return;
+			}
+			try
+			{
+				using (var dlg = new AssetPreloadDialog(new Uri(GameUrl), cacheRoot))
+				{
+					dlg.ShowDialog(this);
+					if (!string.IsNullOrEmpty(dlg.ErrorMessage))
+					{
+						AddLog("资源预加载已跳过（" + dlg.ErrorMessage + "），将直接加载游戏。", YellowColor);
+					}
+					else if (dlg.SkippedToBackground)
+					{
+						AddLog(string.Format("已跳过资源预加载等待（当前已就绪 {0}/{1}），剩余资源将在后台继续缓存。",
+							dlg.CachedAssets + dlg.DownloadedAssets, dlg.TotalAssets), BlueColor);
+					}
+					else if (dlg.DownloadedAssets > 0)
+					{
+						AddLog(string.Format("游戏资源预加载完成：新缓存 {0} 个（{1:0.1} MB），本地复用 {2} 个{3}。",
+							dlg.DownloadedAssets, dlg.BytesDownloaded / (1024.0 * 1024.0), dlg.CachedAssets,
+							dlg.FailedAssets > 0 ? "，跳过 " + dlg.FailedAssets + " 个" : ""), GreenColor);
+					}
+					else if (dlg.TotalAssets > 0)
+					{
+						AddLog(string.Format("本地资源缓存已齐全（{0} 个），直接秒开进入游戏。", dlg.TotalAssets), GreenColor);
+					}
+				}
+			}
+			catch (Exception ex)
+			{
+				AddLog("资源预加载暂不可用：" + ex.Message, YellowColor);
+			}
+#endif
+		}
+
 		private async Task InitializeWebViewAsync()
 		{
 			try
@@ -1299,15 +1348,15 @@ namespace AandmAuto
 				{
 					if (webViewStartedExtremePerf)
 					{
-						browserArgs += " --disk-cache-size=33554432 --media-cache-size=8388608" +
+						browserArgs += " --disk-cache-size=134217728 --media-cache-size=16777216" +
 							" --js-flags=--max-old-space-size=192 --optimize-for-size" +
 							" --renderer-process-limit=1 --disable-gpu-shader-disk-cache --disable-software-rasterizer";
 						disabledFeatures += ",BackForwardCache,BackgroundFetch,OptimizationHints,Translate,MediaRouter,HardwareMediaKeyHandling,PaintHolding,SpellCheck";
 					}
 					else
 					{
-						// 资源占用：限制磁盘/媒体缓存，关闭用不到的后台特性与 JS 大对象预留。
-						browserArgs += " --disk-cache-size=268435456 --media-cache-size=33554432";
+						// 资源占用：给足磁盘缓存减少重载，关闭用不到的后台特性与 JS 大对象预留。
+						browserArgs += " --disk-cache-size=536870912 --media-cache-size=67108864";
 						disabledFeatures += ",BackForwardCache,BackgroundFetch,OptimizationHints,Translate";
 					}
 				}
@@ -1362,9 +1411,11 @@ namespace AandmAuto
 				}
 				catch { }
                 await ResetProfileLoginAsync();
+				string sharedCacheRoot = Path.Combine(AppPaths.BaseRoot, "public-bootstrap-cache");
+				RunStartupPreloadIfNeeded(sharedCacheRoot);
 				if (Environment.GetEnvironmentVariable("AANDM_DISABLE_BOOTSTRAP_CACHE") != "1")
 				{
-					try { bootstrapAssets = new BootstrapAssetCache(core, new Uri(GameUrl), Path.Combine(AppPaths.BaseRoot, "public-bootstrap-cache")); }
+					try { bootstrapAssets = new BootstrapAssetCache(core, new Uri(GameUrl), sharedCacheRoot); }
 					catch (Exception ex) { AddLog("资源分片缓存暂不可用：" + ex.Message, YellowColor); }
 				}
                 await core.AddScriptToExecuteOnDocumentCreatedAsync(Environment.GetEnvironmentVariable("AANDM_BACKGROUND_BASELINE")=="1"?"window.__MWA_DISABLE_BG_GUARD=true;":backgroundGuardScript);
@@ -2624,7 +2675,6 @@ AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") 
 				+ "if(veil)veil.style.cssText='position:absolute;inset:0;background:'+cfg.veil+';';"
 				+ "function liftCanvas(){"
 				+ "var vw=window.innerWidth||1,vh=window.innerHeight||1;"
-				+ "var ch=document.body.children;for(var i=0;i<ch.length;i++){if(ch[i].id!=='__aandm_stage_bg'){if(getComputedStyle(ch[i]).position==='static')ch[i].style.position='relative';ch[i].style.zIndex='1';}}"
 				+ "var cvs=document.querySelectorAll('canvas');"
 				+ "for(var j=0;j<cvs.length;j++){"
 				+ "var c=cvs[j];c.style.boxShadow=cfg.noRim?'0 16px 48px rgba(0,0,0,0.58)':'0 14px 48px rgba(0,0,0,0.62),0 0 0 1px rgba(255,255,255,0.22)';c.style.borderRadius='8px';"

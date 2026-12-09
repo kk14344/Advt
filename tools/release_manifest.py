@@ -23,6 +23,7 @@ MANIFEST_PATH = ROOT / 'updates.json'
 
 CHANNEL_FILES = {
     'official': ('冒险与挖矿自动助手-优化版.exe', 'AandmAuto-Official.exe'),
+    'lowload': ('冒险与挖矿自动助手-低负载版.exe', 'AandmAuto-LowLoad.exe'),
     'testpvp': ('冒险与挖矿自动助手-测试服PvP版.exe', 'AandmAuto-TestPvP.exe'),
 }
 
@@ -51,7 +52,7 @@ def load_manifest() -> dict:
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--channel', choices=['official', 'testpvp', 'all'], default='all')
+    parser.add_argument('--channel', choices=['official', 'lowload', 'testpvp', 'all'], default='all')
     parser.add_argument('--version', default='1.0.0')
     parser.add_argument('--notes', default='初始版本发布')
     parser.add_argument('--skip-build', action='store_true')
@@ -62,10 +63,10 @@ def main():
     repo_url = cfg.get('repoUrl', '').rstrip('/')
     provider = cfg.get('provider', 'github')
 
-    channels = ['official', 'testpvp'] if args.channel == 'all' else [args.channel]
+    channels = ['official', 'lowload', 'testpvp'] if args.channel == 'all' else [args.channel]
     if not args.skip_build:
         for ch in channels:
-            flag = ['--test-pvp'] if ch == 'testpvp' else []
+            flag = ['--test-pvp'] if ch == 'testpvp' else (['--low-load'] if ch == 'lowload' else [])
             subprocess.run([sys.executable, str(ROOT / 'tools' / 'build.py'), *flag], cwd=ROOT, check=True)
 
     manifest = load_manifest()

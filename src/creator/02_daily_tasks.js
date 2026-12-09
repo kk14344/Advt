@@ -8,7 +8,7 @@
   // must settle before a replacement task may send another account mutation.
   var pending = Promise.resolve();
   var lastTasks = {}, nativeUncertain = false, lastLowLoadWriteAt = 0;
-  var reportKeys = { dailyMail: 'mail_enabled', checkin: 'checkin_all', dailyCheckinAll: 'checkin_all', dailyFreePrayer: 'prayer', dailyFreeAlchemy: 'alchemy', prayer: 'prayer', alchemy: 'alchemy', dailyGoldSummon: 'gold_enabled', dailyGiftAll: 'gift_all', dailyVipReward: 'vip_reward', workshop: '2', arena: '5', escort: '7', campaign: 'events_enabled', expedition: 'events_enabled', dailyGuildBoss: 'guild_boss', dailyVoidChallenge: 'void_challenge', dailyVoidExchange: 'void_exchange', market: 'market_exchange', dailyActivityRewards: 'activity_rewards', dailyIncludeMine: 'include_mine', dailyRefine: 'refine_enabled', dailyRewards: 'rewards' };
+  var reportKeys = { dailyMail: 'mail_enabled', checkin: 'checkin_all', dailyCheckinAll: 'checkin_all', dailyFreePrayer: 'prayer', dailyFreeAlchemy: 'alchemy', prayer: 'prayer', alchemy: 'alchemy', dailyGoldSummon: 'gold_enabled', dailyGiftAll: 'gift_all', dailyVipReward: 'vip_reward', workshop: '2', arena: '5', escort: '7', campaign: 'campaign', expedition: 'expedition', '活跃宝箱预领': 'rewards', dailyGuildBoss: 'guild_boss', dailyVoidChallenge: 'void_challenge', dailyVoidExchange: 'void_exchange', market: 'market_exchange', dailyActivityRewards: 'activity_rewards', dailyIncludeMine: 'include_mine', dailyRefine: 'refine_enabled', dailyRewards: 'rewards' };
   function player() { return C.getPlayer(); }
   function port() { var a = C.getApp(); return a && a.liveRoster && a.liveRoster.port || player(); }
   function module(name) { var p = player(); return p && p.module && p.module(name); }
@@ -127,14 +127,14 @@
         });
         unsubscribe = typeof subscription === 'function' ? subscription : subscription && typeof subscription.unsubscribe === 'function' ? subscription.unsubscribe.bind(subscription) : null;
       }
+      if (!descriptor || !descriptor.readonly) st.writesTotal++;
       var returned = invoke();
       if (returned && typeof returned.then === 'function') await returned;
-      if (descriptor && !descriptor.readonly) st.writesTotal = (st.writesTotal || 0) + 1;
       // Keep ownership until the native queue drains, even when cancellation is
       // requested while a write/receipt is in flight.
       while (Date.now() < deadline) {
         captureOutcome();
-        var observed = matched || controller[outcomeKey];
+        var observed = matched;
         if (!controller.busy && !controller.readOnlyBusy && observed && observed !== before && (!before || observed.sequence !== before.sequence)) break;
         if (controller.suspended || controller.needsRefresh) throw new Error(controller.message || '原生操作需要恢复同步');
         await new Promise(function (resolve) {
@@ -152,7 +152,12 @@
         if (descriptor.finish) descriptor.finish(r);
       }
       alive(st);
-      assert(!outcome.receipt || !outcome.receipt.issue, outcome.receipt && outcome.receipt.issue);
+      if (outcome.receipt && outcome.receipt.issue) {
+        if (C.audit) C.audit('in', st.operation, {}, { result: r.result, receiptUnconfirmed: true });
+        var receiptError = new Error(outcome.receipt.issue);
+        receiptError.outcome = outcome;
+        throw receiptError;
+      }
       assert(r.result === undefined || r.result === 'success' || r.result === 'season_not_open' && descriptor && descriptor.name === 'query_expedition' || r.result === 'failure' && descriptor && descriptor.name === 'challenge_arena_rival' || r.result === 'battle_failure' && descriptor && ['vanity_challenge', 'solve_adventure_event'].indexOf(descriptor.name) >= 0, '原生操作失败：' + r.result);
       if (C.audit) C.audit('in', st.operation, descriptor && descriptor.body || {}, r);
       var spent = bloodBefore - resource(2);
@@ -204,7 +209,7 @@
     if (C.activeTask && C.activeTask.status === 'running') { C.activeTask.cancelled = true; lastTasks[C.activeTask.kind] = C.activeTask; }
     var st = { kind: kind, runner: runner, promise: null, status: 'running', result: null, cancelled: false,
       account: account(), session: C.getSession(), player: player(), day: Math.floor((now() + 28800) / 86400), message: '准备任务', actions: 0, notes: [],
-      harvest: {}, dailyReport: { account: account(), day: Math.floor((now() + 28800) / 86400), items: [], rows: [] } };
+      writesTotal: 0, harvest: {}, dailyReport: { account: account(), day: Math.floor((now() + 28800) / 86400), items: [], rows: [] } };
     C.activeTask = st;
     if (kind === 'daily') C.dailyReview = st.dailyReport;
     st.promise = Promise.resolve().then(async function () {
@@ -288,25 +293,66 @@
 
   async function workshop(st, p) {
     var mode = p.mode || 'collect'; assert(['both', 'collect', 'produce'].indexOf(mode) >= 0, '工坊模式无效');
-    var info = await rpc(st, 'query_mining_info', {});
+    async function queueSnapshot() {
+      var snapshot = await rpc(st, 'query_mining_info', {});
+      if (snapshot.project_list === undefined && Number.isSafeInteger(snapshot.project_max_count)) return Object.assign({}, snapshot, {project_list: []});
+      return snapshot;
+    }
+    var info = await queueSnapshot();
     assert(Array.isArray(info.project_list), '工坊队列缺失');
     if (mode !== 'produce') for (var i = 0; i < 5 && info.project_list.length && Number(info.project_list[0].endtime) <= now(); i++) {
       var head = info.project_list[0], oldLength = info.project_list.length, beforeClaim = info.project_list.slice();
       await rpc(st, 'get_mining_project_reward', {}, null).then(function (r) { assert(Number(r.id) === Number(head.id), '工坊领奖目标不一致'); });
-      info = await rpc(st, 'query_mining_info', {});
+      info = await queueSnapshot();
       assert(Array.isArray(info.project_list) && info.project_list.length === oldLength - 1 && JSON.stringify(info.project_list) === JSON.stringify(beforeClaim.slice(1)), '工坊领奖队列未同步');
     }
     if (mode === 'collect') return;
-    await rpc(st, 'query_resource_list', {});
-    var cfg = C.cfg || {}, choices = rows('mining_quarry').filter(function (r) { return Number(r.need_layer) <= Number(cfg.workshopDepth || 150) && Number(r.need_time) === Number(cfg.workshopMinutes || 120); });
+    var cfg = C.cfg || {}, configuredDepth = Number(cfg.workshopDepth || 150), currentDepth = Number(info.dig_depth);
+    assert(Number.isSafeInteger(configuredDepth) && configuredDepth >= 0 && Number.isSafeInteger(currentDepth) && currentDepth >= 0, '工坊矿层状态无效');
+    assert(Number.isSafeInteger(info.dig_count) && info.dig_count >= 0, '工坊矿镐次数状态无效');
+    var maxLayer = Math.min(configuredDepth, currentDepth);
+    var choices = rows('mining_quarry').filter(function (r) { return Number(r.need_layer) <= maxLayer && Number(r.need_time) === Number(cfg.workshopMinutes || 120); });
     choices.sort(function (a, b) { return Number(b.need_layer) - Number(a.need_layer); });
-    var project = choices[0]; if (!project) skip('工坊档位配置未加载');
+    var project = choices[0]; if (!project) skip('当前矿层没有符合工坊设置的工程');
     assert(Number.isInteger(info.project_max_count) && info.project_max_count >= 1 && info.project_max_count <= 5, '工坊槽位数据无效');
     for (var n = info.project_list.length; n < info.project_max_count; n++) {
-      if (!(Number(info.dig_depth) >= Number(project.need_layer)) || !(Number(info.dig_count) >= Number(project.dig_count || 0)) || !(resource(28) >= Number(project.tnt_count || 0) + Number(cfg.reserveTnt || 0))) skip('工坊深度、矿镐或雷管不足');
+      await rpc(st, 'query_resource_list', {});
+      if (!(resource(28) >= Number(project.tnt_count || 0) + Number(cfg.reserveTnt || 0))) skip('工坊雷管不足');
+      var requiredPicks = Number(project.dig_count || 0);
+      assert(Number.isSafeInteger(requiredPicks) && requiredPicks >= 0, '工坊矿镐需求无效');
+      if (info.dig_max_count !== undefined && info.dig_max_count !== null) {
+        assert(Number.isSafeInteger(info.dig_max_count) && info.dig_max_count >= info.dig_count, '工坊矿镐上限状态无效');
+        if (requiredPicks > info.dig_max_count) skip('工坊矿镐需求超过当前上限');
+      }
+      while (Number(info.dig_count) < requiredPicks) {
+        var beforePicks = Number(info.dig_count), bag = null;
+        if (cfg.autoUseEarthHeart) {
+          bag = await rpc(st, 'query_bag_info', {});
+          assert(Array.isArray(bag.item_list), '工坊背包状态缺失');
+        }
+        var heart = bag && bag.item_list.find(function (item) { return Number(item.template_id) === 6000005 && Number(item.count == null ? 1 : item.count) > 0; });
+        if (heart) {
+          assert(Number.isSafeInteger(heart.item_id) && heart.item_id > 0, '大地之心物品编号无效');
+          await rpc(st, 'use_item', { item_id: heart.item_id }, ['item_id']);
+          await rpc(st, 'query_bag_info', {});
+        } else if (cfg.autoUseMiningBag) {
+          await rpc(st, 'query_resource_list', {});
+          var availablePacks = Math.max(0, Math.floor(resource(29)));
+          var packs = Math.min(5, availablePacks, Math.ceil((requiredPicks - beforePicks) / 5));
+          if (!packs) skip('工坊矿镐不足，自动补充道具已耗尽或关闭');
+          await rpc(st, 'use_mining_tool', { resource_id: 29, num: packs }, ['resource_id', 'num']);
+          await rpc(st, 'query_resource_list', {});
+        } else skip('工坊矿镐不足，自动补充已关闭');
+        info = await queueSnapshot();
+        var refreshedMaxPicks = info.dig_max_count;
+        assert(refreshedMaxPicks === undefined || refreshedMaxPicks === null
+          || Number.isSafeInteger(refreshedMaxPicks) && refreshedMaxPicks >= info.dig_count, '工坊补充后矿镐上限状态无效');
+        assert(Number.isSafeInteger(info.dig_count) && info.dig_count > beforePicks && info.dig_count >= 0
+          && (refreshedMaxPicks === undefined || refreshedMaxPicks === null || info.dig_count <= refreshedMaxPicks), '工坊补充后矿镐次数没有有效增加');
+      }
       var oldQueue = info.project_list.slice();
       await rpc(st, 'add_mining_project', { id: Number(project.ID) }, ['id']);
-      var next = await rpc(st, 'query_mining_info', {});
+      var next = await queueSnapshot();
       assert(Array.isArray(next.project_list) && next.project_list.length === oldQueue.length + 1 && JSON.stringify(next.project_list.slice(0, -1)) === JSON.stringify(oldQueue) && Number(next.project_list[next.project_list.length - 1].id) === Number(project.ID), '工坊生产队列未同步');
       info = next; await rpc(st, 'query_resource_list', {});
     }
@@ -407,12 +453,13 @@
   async function escortRob(st) {
     var rules = rule('EscortRules', ['tramcar', 'tramcar_buy_escort', 'tramcar_buy_rob']); if (!rules) skip('矿车拦截规则未加载');
     await plan(st, rules.query());
+    var attempted = new Set();
     for (var n = 0; n < 30; n++) {
       var info = module('query_escort_info_ret'), times = module('query_escort_times_ret'), targets = module('query_rob_target_list_ret');
       assert(info && info.escort_info && times && times.escort_times && targets && Array.isArray(targets.rob_target_list), '矿车拦截快照缺失');
       if (times.escort_times.remain_rob <= 0) return;
-      var choices = targets.rob_target_list.filter(function (v) { return v.escort_end_time > now() && v.tramcar_id >= 3; }).sort(function (a, b) { return b.tramcar_id - a.tramcar_id || Number(a.battle_point) - Number(b.battle_point); });
-      var picked;
+      var choices = targets.rob_target_list.filter(function (v) { return !attempted.has(v.user_id) && v.escort_end_time > now() && v.tramcar_id >= 3; }).sort(function (a, b) { return b.tramcar_id - a.tramcar_id || Number(a.battle_point) - Number(b.battle_point); });
+      var picked = null;
       for (var i = 0; i < choices.length; i++) { var attempt; try { attempt = rules.rob(choices[i]); } catch (_) { continue; } if (!attempt.check || !attempt.check()) { picked = attempt; break; } }
       if (!picked) {
         if (info.escort_info.refresh_rob_target_time > now()) { note(st, '矿车拦截等待免费刷新'); return; }
@@ -421,7 +468,23 @@
         continue;
       }
       var before = times.escort_times.remain_rob;
-      await plan(st, picked);
+      attempted.add(picked.body.target_user_id);
+      try { await plan(st, picked); }
+      catch (error) {
+        // A rejected target has no reward. Only continue after a matched reply
+        // and an independent read proving how many attempts remain.
+        var outcome = error.outcome, body = outcome && outcome.body;
+        if (!body || outcome.id !== picked.id || body.target_user_id !== picked.body.target_user_id) throw error;
+        var remaining = await rpc(st, 'query_escort_times', {});
+        var count = remaining.escort_times && remaining.escort_times.remain_rob;
+        if (!Number.isSafeInteger(count) || count < 0) throw error;
+        if (body.result === 'success' && typeof body.is_winner === 'boolean' && count === before - 1) {
+          note(st, '本次矿车拦截已消耗一次，奖励明细未确认，本轮停止拦截'); return;
+        }
+        if (count === before && ['has_robbed_this_target','target_be_robbed_to_much_times','target_is_not_escorting','no_target_troop_info'].indexOf(body.result) >= 0) continue;
+        if (body.result === 'no_rob_times' && count === 0) { note(st, '今天的矿车拦截次数已用完'); return; }
+        throw error;
+      }
       var next = await rpc(st, 'query_escort_times', {}); assert(next.escort_times && next.escort_times.remain_rob < before, '矿车拦截次数未同步');
     }
     note(st, '矿车拦截达到本轮上限');
@@ -523,6 +586,20 @@
       var state = module('query_vanity_maze_states_ret'); assert(state && Array.isArray(state.states), '虚空进度缺失');
       if (state.finish) return;
       var index = state.states.findIndex(function (v) { return v === 2 || v === 3; }); if (index < 0) return;
+      if (state.states[index] === 2 && typeof rules.troop === 'function') {
+        var team = rules.troop();
+        while (team.troop.indexOf(0) >= 0) {
+          var candidate = team.mercs.filter(function (m) {
+            return m.battle_num > 0 && team.troop.indexOf(m.instance_id) < 0;
+          }).sort(function (a, b) { return b.battle_num - a.battle_num; })[0];
+          if (!candidate) break;
+          var occupied = team.troop.filter(Boolean).length;
+          await plan(st, rules.formation('in', candidate.instance_id));
+          team = rules.troop();
+          assert(team.troop.indexOf(candidate.instance_id) >= 0 && team.troop.filter(Boolean).length === occupied + 1, '虚空上阵尚未确认');
+        }
+        if (!team.troop.some(Boolean)) skip('虚空没有可上阵的佣兵或空位');
+      }
       var result = await plan(st, state.states[index] === 3 ? rules.recruit(index + 1) : rules.challenge(index + 1));
       if (result && result.result === 'battle_failure') { note(st, '虚空挑战战败'); return; }
       await plan(st, rules.query());
@@ -532,15 +609,32 @@
   async function voidExchange(st) {
     var r = await rpc(st, 'query_vanity_goods', {}), cfg = C.cfg || {};
     assert(Array.isArray(r.items), '虚空商品快照缺失');
+    var selected = 0, soldOut = 0, unaffordable = 0, exchanged = 0;
     for (var i = 0; i < r.items.length; i++) {
       var row = r.items[i];
-      var allowed = (row.reward_list || []).every(function (v) { return v.reward_type === 2 && (v.param1 === 96 && cfg.voidExchangeGoldSoul || v.param1 === 95 && cfg.voidExchangePurpleSoul); });
-      if (!allowed || !(row.reward_list || []).length) continue;
+      var rewards = row.reward_list || [];
+      var allowed = rewards.length > 0 && rewards.every(function (v) { return v.reward_type === 2 && (v.param1 === 96 && cfg.voidExchangeGoldSoul || v.param1 === 95 && cfg.voidExchangePurpleSoul); });
+      if (!allowed) continue;
+      assert(Number.isSafeInteger(row.good_id) && row.good_id > 0 && Number.isSafeInteger(row.price) && row.price > 0
+        && Number.isSafeInteger(row.cur_count) && row.cur_count >= 0 && Number.isSafeInteger(row.max_count)
+        && (row.max_count === -1 || row.max_count >= row.cur_count), '虚空商品资料无效');
+      selected++;
       await rpc(st, 'query_resource_list', {});
       var left = row.max_count < 0 ? 500 : row.max_count - row.cur_count;
-      var num = Math.min(500, left, Math.floor(resource('vanity_adventure') / row.price));
-      if (num > 0) await rpc(st, 'vanity_exchange_goods', { good_id: row.good_id, num: num }, ['good_id', 'num']);
+      if (left <= 0) { soldOut++; continue; }
+      var points = resource('vanity_adventure');
+      assert(Number.isSafeInteger(points) && points >= 0, '虚空积分状态缺失');
+      var num = Math.min(500, left, Math.floor(points / row.price));
+      if (num <= 0) { unaffordable++; continue; }
+      await rpc(st, 'vanity_exchange_goods', { good_id: row.good_id, num: num }, ['good_id', 'num']);
+      var refreshed = await rpc(st, 'query_vanity_goods', {}), updated = refreshed.items.find(function (item) { return item.good_id === row.good_id; });
+      assert(updated && updated.cur_count === row.cur_count + num, '虚空兑换次数尚未同步');
+      exchanged++;
     }
+    if (exchanged) note(st, '虚空商店已兑换 ' + exchanged + ' 项商品');
+    else if (!selected) note(st, '虚空商店未选择自动兑换的商品');
+    else if (!exchanged && soldOut === selected) note(st, '虚空商店所选商品今日兑换次数已用完');
+    else if (!exchanged && unaffordable) note(st, '虚空积分不足，未兑换所选商品');
   }
   async function market(st, selection) {
     var r = await rpc(st, 'query_merchant', {}), cfg = C.cfg || {};
@@ -648,43 +742,80 @@
     var rules = rule('CaveRules', ['cave_event'], function (T, ts) { return world ? new T(world, ts.cave_event) : null; });
     if (!rules) skip('地下洞窟规则或矿区未就绪');
     await plan(st, rules.query());
+    if (world.consume) world.consume();
+    var challenged = 0;
     for (var type = 1; type <= 5; type++) {
       if (selectedTypes && selectedTypes.indexOf(type) < 0) continue;
-      if (rules.isOpen(type) && (C.cfg || {}).spendAllowCaveBuy === true) {
-        for (var buy = 0; buy < 3 && rules.buyLeft(type) > 0 && resource(2) >= rules.price(type); buy++) {
-          await plan(st, rules.buy(type)); if (world.consume) world.consume();
+      if (!rules.isOpen(type)) continue;
+      var purchases = 0;
+      for (var n = 0; n < 10; n++) {
+        if (rules.remaining(type) <= 0) {
+          if (!C.cfg.spendAllowCaveBuy || purchases >= 3 || rules.buyLeft(type) <= 0 || !(resource(2) >= rules.price(type))) break;
+          var purchase = rules.buy(type), verifyPurchase = purchase.verify;
+          purchase.verify = function (reply) {
+            if (world.consume) world.consume();
+            if (verifyPurchase) verifyPurchase.call(purchase, reply);
+          };
+          await plan(st, purchase);
+          if (world.consume) world.consume();
+          assert(rules.remaining(type) > 0, '购买后洞窟挑战次数未同步');
+          purchases++;
         }
-      }
-      for (var n = 0; n < 10 && rules.isOpen(type) && rules.remaining(type) > 0; n++) {
-      var configured = type <= 2 ? (C.cfg || {}).dailyUndergroundLevel : (C.cfg || {}).dailyTrollLevel;
-      var level = configured > 0 ? Math.min(configured, rules.level(type)) : rules.level(type);
-      await plan(st, rules.challenge(type, level));
-      if (world.consume) world.consume();
+        var configured = type <= 2 ? C.cfg.dailyUndergroundLevel : C.cfg.dailyTrollLevel;
+        var level = configured > 0 ? Math.min(configured, rules.level(type)) : rules.level(type);
+        var before = rules.remaining(type);
+        await plan(st, rules.challenge(type, level));
+        if (world.consume) world.consume();
+        assert(rules.remaining(type) === before - 1, '洞窟挑战次数未同步');
+        challenged++;
       }
     }
+    if (!challenged) skip('所选洞窟今天未开放或次数已用完');
   }
   async function campaign(st) {
     var rules = rule('CampaignRules'); if (!rules) skip('合战规则未加载');
     await plan(st, rules.query());
     var info = module('query_campaign_info_ret');
-    if (!info || !(info.challenge_num > 0) || !(info.end_time > now()) || rules.gate && rules.gate()) return;
+    assert(info, '合战状态未同步');
+    var gate = rules.gate(); if (gate) skip(gate);
+    if (!(info.challenge_num > 0)) skip('合战没有剩余挑战次数');
     var levels = await rpc(st, 'query_campaign_level', { campaign_id: info.cur_campaign_id });
-    for (var i = 0; i < (levels.level_info_list || []).length && info.challenge_num > 0; i++) {
+    assert(Array.isArray(levels.level_info_list), '合战关卡列表未同步');
+    var fought = 0;
+    for (var i = 0; i < levels.level_info_list.length && info.challenge_num > 0; i++) {
       var lv = levels.level_info_list[i]; if (['open', 'new'].indexOf(lv.status) < 0 || Number(lv.next_battle_time) > now()) continue;
       var before = info.challenge_num;
       var battle = rules.fight ? await plan(st, rules.fight(lv.level_id)) : await rpc(st, 'battle_campaign', { level_id: lv.level_id });
       assert(typeof battle.is_winner === 'boolean', '合战胜负缺失');
       var next = await rpc(st, 'query_campaign_info', {});
-      assert(next.cur_campaign_id === info.cur_campaign_id && next.challenge_num < before, '合战赛季或挑战次数未同步'); info = next;
+      assert(next.cur_campaign_id === info.cur_campaign_id && next.challenge_num < before, '合战赛季或挑战次数未同步'); info = next; fought++;
     }
+    if (!fought) skip('合战当前没有开放且冷却结束的关卡');
   }
   async function expedition(st) {
     var rules = rule('ExpeditionRules', ['pvp_ladder_grouping', 'pvp_ladder_num']); if (!rules) skip('宿命远征规则未加载');
-    await plan(st, rules.query()); if (rules.gate()) return;
-    var enemies = rules.enemies();
-    for (var i = 0; i < enemies.length; i++) {
-      var state = module('query_expedition_ret'); if (!state || state.reduce_challenge_times <= 0) return;
-      await plan(st, rules.fight(enemies[i]));
+    var reply = await plan(st, rules.query());
+    if (reply && reply.result === 'season_not_open') skip('宿命远征本期未开放');
+    var gate = rules.gate(); if (gate) skip(gate);
+    var fought = new Set(), battles = 0;
+    for (;;) {
+      var state = rules.state(), before = state.reduce_challenge_times;
+      if (before <= 0) { if (!battles) skip('宿命远征没有剩余挑战次数'); return; }
+      var enemy = rules.enemies().find(function (e) { return !fought.has(e.enemy_id); });
+      if (!enemy) {
+        var searches = state.reduce_search_times;
+        if (!(Number.isSafeInteger(searches) && searches > 0)) { note(st, '本批远征对手已打完，免费搜索次数已用完'); return; }
+        var season = state.season_begin_time;
+        await plan(st, rules.refresh());
+        var refreshed = rules.state();
+        assert(refreshed.season_begin_time === season && refreshed.reduce_search_times === searches - 1 && refreshed.reduce_challenge_times === before, '远征搜索次数或赛季未同步');
+        if (!rules.enemies().length) { note(st, '远征搜索没有返回对手'); return; }
+        fought.clear(); continue;
+      }
+      await plan(st, rules.fight(enemy));
+      var after = rules.state();
+      assert(after.season_begin_time === state.season_begin_time && after.reduce_challenge_times === before - 1, '远征赛季或挑战次数未同步');
+      battles++; fought.add(enemy.enemy_id);
     }
   }
   async function carnival(st) {
@@ -749,7 +880,9 @@
     function selected(key) { return !scope || (Array.isArray(scope) ? scope.indexOf(key) >= 0 : scope[key] === true); }
     function on(key) { return cfg[key] !== false && (selected(key) || selected(reportKeys[key] || key)); }
     function task(id) { return cfg['dailyTask' + id] !== false && selected(String(id)); }
-    async function run(key, fn) { if (on(key)) await part(st, key, fn); }
+    var queue = [];
+    function enqueue(name, fn) { queue.push({name: name, fn: fn}); }
+    function run(key, fn) { if (on(key)) enqueue(key, fn); }
     if (p.refineOnly) { await part(st, 'dailyRefine', function () { return refine(st, p); }); return; }
     if (p.checkinOnly) {
       var check = await rpc(st, 'query_daily', {}), slot = ((now() + 28800) % 86400) / 3600;
@@ -758,7 +891,20 @@
       if (!(check.check_in_mark & bit)) { var signed = await rpc(st, 'take_check_in_reward', {}); assert(signed.mark === (check.check_in_mark | bit) && signed.check_in_count === check.check_in_count + 1, '签到回包不一致'); }
       return;
     }
-    await run('dailyMail', async function () {
+    async function claimThresholds(r) {
+      assert(r && (r.receive_list === undefined || Array.isArray(r.receive_list)), '活跃档位快照缺失');
+      var thresholds = (Array.isArray(r.receive_list) ? r.receive_list : []).slice();
+      for (var j = 0; j < thresholds.length; j++) {
+        if (!Array.isArray(r.receive_list) || r.receive_list.indexOf(thresholds[j]) < 0) continue;
+        if (rules) await plan(st, rules.claimThreshold(thresholds[j])); else await rpc(st, 'get_activity_reward', { index: thresholds[j] }, ['index']);
+        r = await rpc(st, 'query_liveness_info', {}); assert(r.receive_list === undefined || Array.isArray(r.receive_list) && r.receive_list.indexOf(thresholds[j]) < 0, '活跃门槛领取未同步');
+      }
+    }
+    var rules = rule('DailyRules', ['liveness', 'liveness_value_reward']);
+    if (!scope && on('dailyRewards')) enqueue('活跃宝箱预领', async function () {
+      await claimThresholds(await rpc(st, 'query_liveness_info', {}));
+    });
+    run('dailyMail', async function () {
       var r = await rpc(st, 'query_mail_info', {});
       // Official MailState.apply treats a missing mail_list as an empty inbox.
       if (!Array.isArray(r.mail_list)) { note(st, '邮件列表为空或未同步，本轮跳过邮件'); C.log('邮件列表缺失：' + JSON.stringify(r).slice(0, 160)); return; }
@@ -775,17 +921,17 @@
         }
       }
     });
-    var info = await rpc(st, 'query_daily', {}), rules = rule('DailyRules', ['liveness', 'liveness_value_reward']);
-    await rpc(st, 'query_liveness_info', {});
-    if (on('dailyCheckinAll') || task(1)) await part(st, 'checkin', async function () {
+    if (on('dailyCheckinAll') || task(1)) enqueue('checkin', async function () {
+      var info = await rpc(st, 'query_daily', {});
       var hour = ((now() + 28800) % 86400) / 3600, bit = 1 << (hour < 12 ? 0 : hour < 18 ? 1 : 2);
       assert(Number.isInteger(info.check_in_mark), '签到状态缺失'); if (info.check_in_mark & bit) return;
       if (rules) await plan(st, rules.checkIn()); else { var r = await rpc(st, 'take_check_in_reward', {}); assert(r.mark === (info.check_in_mark | bit) && r.check_in_count === info.check_in_count + 1, '签到状态不一致'); }
     });
     for (var t = 0; t < 2; t++) {
-      var type = t ? 'alchemy' : 'prayer', enabled = on(t ? 'dailyFreeAlchemy' : 'dailyFreePrayer');
+      let type = t ? 'alchemy' : 'prayer', enabled = on(t ? 'dailyFreeAlchemy' : 'dailyFreePrayer');
       if (!enabled) continue;
-      await part(st, type, async function () {
+      enqueue(type, async function () {
+        var info = await rpc(st, 'query_daily', {});
         var state = info[type + '_info']; assert(state && Number.isInteger(state.mark), '祈祷或炼金状态缺失'); if (state.mark || state.level >= 120) return;
         var tier = type === 'alchemy' ? Math.min(3, Math.max(1, Number(cfg.dailyAlchemyTier || 1))) : 1;
         assert(Number.isInteger(tier), '祈祷或炼金档位无效');
@@ -794,7 +940,8 @@
         if (rules) await plan(st, rules.take(type, tier)); else { var r = await rpc(st, 'take_daily_' + type, { index: tier }); assert(r[type + '_info'] && r[type + '_info'].mark === tier && r[type + '_info'].level === state.level + (tier === 3 ? 2 : 1), '祈祷或炼金回包缺失'); }
       });
     }
-    await run('dailyGoldSummon', async function () {
+    run('dailyGoldSummon', async function () {
+      var info;
       await rpc(st, 'query_troop_info', {});
       for (var n = 0; n < 4; n++) {
         await rpc(st, 'query_resource_list', {}); info = await rpc(st, 'query_daily', {});
@@ -805,10 +952,11 @@
         await rpc(st, 'query_troop_info', {});
       }
     });
-    if (on('dailyGiftAll') || task(3)) await part(st, on('dailyGiftAll') ? 'dailyGiftAll' : '3', async function () {
+    if (on('dailyGiftAll') || task(3)) enqueue(on('dailyGiftAll') ? 'dailyGiftAll' : '3', async function () {
         var s = await rpc(st, 'query_social_info', {});
         // Official SocialRules treats missing friends/send_gift_times as empty.
-        if (!Array.isArray(s.friends) || !Array.isArray(s.send_gift_times) || !Array.isArray(s.daily_friend_gift)) {
+        if (s.daily_friend_gift === undefined) s = Object.assign({}, s, {daily_friend_gift: []});
+        if (!Array.isArray(s.friends) || !Array.isArray(s.daily_friend_gift) || !Number.isSafeInteger(s.max_daily_friendship_pt) || !Number.isSafeInteger(s.daily_friendship_pt)) {
           note(st, '好友列表为空或未同步，本轮跳过赠礼'); C.log('好友状态缺失：' + JSON.stringify(s).slice(0, 160)); return;
         }
       for (var i = 0; i < s.friends.length; i++) {
@@ -819,34 +967,37 @@
         if (!on('dailyGiftAll')) break;
       }
     });
-    await run('dailyVipReward', async function () { var r = await rpc(st, 'query_vip', {}), v = r.vip_list && r.vip_list[0]; if (v && v.reward_mark === 1 && v.end_time >= now()) await rpc(st, 'take_vip_reward', { vip_type: 1 }); });
-    if (task(4)) await part(st, '4', function () { return cultivateDaily(st, 'forge'); });
-    if (task(6)) await part(st, '6', function () { return ladder(st); });
-    if (task(8) && !on('dailyGoldSummon')) await part(st, '8', async function () {
+    run('dailyVipReward', async function () { var r = await rpc(st, 'query_vip', {}), v = r.vip_list && r.vip_list[0]; if (v && v.reward_mark === 1 && v.end_time >= now()) await rpc(st, 'take_vip_reward', { vip_type: 1 }); });
+    if (task(4)) enqueue('4', function () { return cultivateDaily(st, 'forge'); });
+    if (task(6)) enqueue('6', function () { return ladder(st); });
+    if (task(8) && !on('dailyGoldSummon')) enqueue('8', async function () {
       await rpc(st, 'query_resource_list', {}); await rpc(st, 'query_troop_info', {});
       if (!(resource(37) >= 150)) skip('友情点不足，不使用血钻召唤');
       var recruit = C.mod && C.mod('RecruitRules.ts');
       if (recruit && recruit.recruitAction) await plan(st, recruit.recruitAction(port(), 'friendship_door'));
       else await rpc(st, 'recruit_mercenary', { door_type: 'friendship_door' }, ['door_type']);
     });
-    if (task(15)) await part(st, '15', function () { return cultivateDaily(st, 'level'); });
-    if (task(2)) await part(st, 'workshop', function () { return workshop(st, { mode: 'both' }); });
-    if (task(5)) await part(st, 'arena', function () { return arena(st); });
-    if (task(7)) await part(st, 'escort', function () { return escort(st); });
-    if (task(14)) await part(st, '14', function () { return escortRob(st); });
-    if (task(9)) await part(st, '9', function () { return caves(st, [3, 4, 5]); });
-    if (task(10)) await part(st, '10', function () { return caves(st, [1, 2]); });
-    if (task(12) && C.growthRunners) await part(st, '12', function () { return C.growthRunners.mining_boss(st, { count: 1 }); });
-    if (task(13) && C.growthRunners) await part(st, '13', function () { return C.growthRunners.rune(st, { continuous: false, upgradeOnly: true, manualTarget: p.manualTarget !== false && !p.scheduledCheckin }); });
-    if (cfg.dailyEvents !== false && selected('events_enabled')) { await part(st, 'campaign', function () { return campaign(st); }); await part(st, 'expedition', function () { return expedition(st); }); }
-    await run('dailyGuildBoss', function () { return guildBoss(st, { daily: true, count: 1 }); });
-    await run('dailyVoidChallenge', function () { return vanity(st); });
-    await run('dailyVoidExchange', function () { return voidExchange(st); });
-    if ((cfg.dailyMarketExchange && selected('market_exchange')) || (cfg.dailyMysteryShop && selected('mystery_shop_enabled'))) await part(st, 'market', function () { return market(st, { market: selected('market_exchange'), mystery: selected('mystery_shop_enabled') }); });
-    await run('dailyActivityRewards', function () { return carnival(st); });
-    await run('dailyIncludeMine', function () { return mine(st); });
-    await run('dailyRefine', function () { return refine(st, p); });
-    await run('dailyRewards', async function () {
+    if (task(15)) enqueue('15', function () { return cultivateDaily(st, 'level'); });
+    if (task(2)) enqueue('workshop', function () { return workshop(st, { mode: 'both' }); });
+    if (task(5)) enqueue('arena', function () { return arena(st); });
+    if (task(7)) enqueue('escort', function () { return escort(st); });
+    if (task(14)) enqueue('14', function () { return escortRob(st); });
+    if (task(9)) enqueue('9', function () { return caves(st, [3, 4, 5]); });
+    if (task(10)) enqueue('10', function () { return caves(st, [1, 2]); });
+    if (task(12) && C.growthRunners) enqueue('12', function () { return C.growthRunners.mining_boss(st, { count: 1 }); });
+    if (task(13) && C.growthRunners) enqueue('13', function () { return C.growthRunners.rune(st, { continuous: false, upgradeOnly: true, manualTarget: p.manualTarget !== false && !p.scheduledCheckin }); });
+    if (cfg.dailyEvents !== false) {
+      if (selected('events_enabled') || selected('campaign')) enqueue('campaign', function () { return campaign(st); });
+      if (selected('events_enabled') || selected('expedition')) enqueue('expedition', function () { return expedition(st); });
+    }
+    run('dailyGuildBoss', function () { return guildBoss(st, { daily: true, count: 1 }); });
+    run('dailyVoidChallenge', function () { return vanity(st); });
+    run('dailyVoidExchange', function () { return voidExchange(st); });
+    if ((cfg.dailyMarketExchange && selected('market_exchange')) || (cfg.dailyMysteryShop && selected('mystery_shop_enabled'))) enqueue('market', function () { return market(st, { market: selected('market_exchange'), mystery: selected('mystery_shop_enabled') }); });
+    run('dailyActivityRewards', function () { return carnival(st); });
+    run('dailyIncludeMine', function () { return mine(st); });
+    run('dailyRefine', function () { return refine(st, p); });
+    run('dailyRewards', async function () {
       var r = await rpc(st, 'query_liveness_info', {}); assert(Array.isArray(r.liveness_list) && (r.receive_list === undefined || Array.isArray(r.receive_list)), '活跃奖励快照缺失');
       for (var i = 0; i < r.liveness_list.length; i++) {
         var item = r.liveness_list[i]; if (item.is_reward) continue;
@@ -864,13 +1015,20 @@
         }
       }
       r = await rpc(st, 'query_liveness_info', {});
-      var thresholds = (Array.isArray(r.receive_list) ? r.receive_list : []).slice();
-      for (var j = 0; j < thresholds.length; j++) {
-        if (rules) await plan(st, rules.claimThreshold(thresholds[j])); else await rpc(st, 'get_activity_reward', { index: thresholds[j] }, ['index']);
-        r = await rpc(st, 'query_liveness_info', {}); assert(r.receive_list === undefined || Array.isArray(r.receive_list) && r.receive_list.indexOf(thresholds[j]) < 0, '活跃门槛领取未同步');
-      }
+      await claimThresholds(r);
     });
-    if (task(11)) await part(st, '11', function () { return encounters(st, p); });
+    if (task(11)) enqueue('11', function () { return encounters(st, p); });
+    for (var pos = 0; pos < queue.length; pos++) {
+      try { await part(st, queue[pos].name, queue[pos].fn); }
+      catch (err) {
+        var uncertainKeys = new Set(st.dailyReport.rows.filter(function (r) { return r.status === '未确认' && !r.retry; }).map(function (r) { return r.key; }));
+        queue.slice(pos + 1).forEach(function (q) {
+          var key = reportKeys[q.name] || q.name;
+          st.dailyReport.rows.push({key: key, name: q.name, status: '未执行', detail: '前一项中断，本项尚未开始', retry: !uncertainKeys.has(key)});
+        });
+        throw err;
+      }
+    }
     C.dailyReview = st.dailyReport;
   }
   register('daily', daily);

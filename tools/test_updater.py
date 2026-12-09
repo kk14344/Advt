@@ -38,7 +38,7 @@ class MockHandler(BaseHTTPRequestHandler):
             self.send_header('Content-Length', str(len(self.presets_bytes)))
             self.end_headers()
             self.wfile.write(self.presets_bytes)
-        elif self.path in ('/official.exe', '/testpvp.exe'):
+        elif self.path in ('/official.exe', '/lowload.exe', '/testpvp.exe'):
             self.send_response(200)
             self.send_header('Content-Type', 'application/octet-stream')
             self.send_header('Content-Length', str(len(PAYLOAD)))
@@ -54,7 +54,7 @@ class MockHandler(BaseHTTPRequestHandler):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--channel', choices=['official', 'testpvp', 'all'], default='all')
+    parser.add_argument('--channel', choices=['official', 'lowload', 'testpvp', 'all'], default='all')
     args = parser.parse_args()
 
     server = HTTPServer(('127.0.0.1', 0), MockHandler)
@@ -76,6 +76,17 @@ def main():
                 'downloadUrl': f'{base}/official.exe',
                 'releaseUrl': f'{base}/releases/official',
             },
+            'lowload': {
+                'version': '99.0.3',
+                'tag': 'lowload-v99.0.3',
+                'fileName': '冒险与挖矿自动助手-低负载版.exe',
+                'sha256': PAYLOAD_SHA,
+                'size': len(PAYLOAD),
+                'publishedAt': '2026-11-26T00:00:00Z',
+                'notes': '正式服低负载版测试更新包',
+                'downloadUrl': f'{base}/lowload.exe',
+                'releaseUrl': f'{base}/releases/lowload',
+            },
             'testpvp': {
                 'version': '99.0.5',
                 'tag': 'testpvp-v99.0.5',
@@ -94,10 +105,14 @@ def main():
     thread.start()
 
     try:
-        targets = ['official', 'testpvp'] if args.channel == 'all' else [args.channel]
+        targets = ['official', 'lowload', 'testpvp'] if args.channel == 'all' else [args.channel]
         with tempfile.TemporaryDirectory(prefix='aandm-updater-test-') as tmp:
             for ch in targets:
-                exe = ROOT / 'dist' / ('冒险与挖矿自动助手-测试服PvP版.exe' if ch == 'testpvp' else '冒险与挖矿自动助手-优化版.exe')
+                exe_name = (
+                    '冒险与挖矿自动助手-测试服PvP版.exe' if ch == 'testpvp'
+                    else ('冒险与挖矿自动助手-低负载版.exe' if ch == 'lowload' else '冒险与挖矿自动助手-优化版.exe')
+                )
+                exe = ROOT / 'dist' / exe_name
                 if not exe.exists():
                     raise SystemExit(f'Missing exe: {exe}')
                 env = os.environ.copy()
@@ -105,7 +120,7 @@ def main():
                 subprocess.run([str(exe), '--updater-smoke', tmp], env=env, check=True)
                 report_path = Path(tmp) / f'updater-smoke-{ch}.json'
                 report = json.loads(report_path.read_text(encoding='utf-8-sig'))
-                expected_ver = '99.0.5' if ch == 'testpvp' else '99.0.2'
+                expected_ver = '99.0.5' if ch == 'testpvp' else ('99.0.3' if ch == 'lowload' else '99.0.2')
                 assert report['channel'] == ch, report
                 assert report['semverOk'] is True, report
                 assert report['mirrorOrderOk'] is True, report

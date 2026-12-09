@@ -21,7 +21,8 @@ CREATOR_MODULES = [
 ]
 
 
-def build_edition(edition: str, lua_only: bool = False):
+def build_edition(edition: str, lua_only: bool = False, output_dir=None):
+    output_dir = Path(output_dir) if output_dir is not None else root / 'dist'
     test_pvp = edition == 'testpvp'
     low_load = edition == 'lowload'
 
@@ -36,13 +37,13 @@ def build_edition(edition: str, lua_only: bool = False):
     js = '\n'.join(parts)
 
     if test_pvp:
-        js = re.sub(r'1\.1\.2(?![-\w.])', '1.1.2-testpvp', js)
-        if 'creator-3.8.8' not in js or '1.1.2-testpvp' not in js:
+        js = re.sub(re.escape('1.1.3') + r'(?![-\w.])', '1.1.3-testpvp', js)
+        if 'creator-3.8.8' not in js or '1.1.3-testpvp' not in js:
             raise SystemExit('Creator backend/version marker missing')
-        inject_path = root / 'dist/AandmAuto.testpvp.inject.js'
+        inject_path = output_dir / 'AandmAuto.testpvp.inject.js'
     elif low_load:
         for old, new in [
-            ("C.VERSION = '1.1.2';", "C.VERSION = '1.1.2-lowload';"),
+            ("C.VERSION = '1.1.3';", "C.VERSION = '1.1.3-lowload';"),
             ('var CORE_TICK_INTERVAL_MS = 20;', 'var CORE_TICK_INTERVAL_MS = 120;'),
             ('var BATTLE_SKIP_INTERVAL_MS = 16;', 'var BATTLE_SKIP_INTERVAL_MS = 50;'),
             ('var MINING_ACTION_INTERVAL_MS = 30;', 'var MINING_ACTION_INTERVAL_MS = 800;'),
@@ -51,20 +52,20 @@ def build_edition(edition: str, lua_only: bool = False):
             if old not in js:
                 raise SystemExit(f'Missing low-load Creator patch target: {old}')
             js = js.replace(old, new, 1)
-        if 'creator-3.8.8' not in js or '1.1.2-lowload' not in js:
+        if 'creator-3.8.8' not in js or '1.1.3-lowload' not in js:
             raise SystemExit('Creator backend/version marker missing')
         if 'pvp_deploy_start' in js or 'BattleV2TalentCatalog' in js:
             raise SystemExit('Official-only Creator payload contains PvP tools')
-        inject_path = root / 'dist/AandmAuto.lowload.inject.js'
+        inject_path = output_dir / 'AandmAuto.lowload.inject.js'
     else:
-        if 'creator-3.8.8' not in js or "C.VERSION = '1.1.2'" not in js:
+        if 'creator-3.8.8' not in js or "C.VERSION = '1.1.3'" not in js:
             raise SystemExit('Creator backend/version marker missing')
         if 'pvp_deploy_start' in js or 'BattleV2TalentCatalog' in js:
             raise SystemExit('Official Creator payload contains PvP tools')
-        inject_path = root / 'dist/AandmAuto.official.inject.js'
+        inject_path = output_dir / 'AandmAuto.official.inject.js'
 
     js += "\n/* Creator operation markers: daily_step rune_step */\n"
-    (root / 'dist').mkdir(exist_ok=True)
+    output_dir.mkdir(parents=True, exist_ok=True)
     inject_path.write_text(js, encoding='utf-8')
 
     if lua_only:
@@ -73,9 +74,9 @@ def build_edition(edition: str, lua_only: bool = False):
 
     compiler = Path(r'C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe')
     out_exe = (
-        root / 'dist/冒险与挖矿自动助手-测试服PvP版.exe'
+        output_dir / '冒险与挖矿自动助手-测试服PvP版.exe'
         if test_pvp
-        else (root / 'dist/冒险与挖矿自动助手-低负载版.exe' if low_load else root / 'dist/冒险与挖矿自动助手-优化版.exe')
+        else (output_dir / '冒险与挖矿自动助手-低负载版.exe' if low_load else output_dir / '冒险与挖矿自动助手-优化版.exe')
     )
     args = [
         str(compiler), '/nologo', '/codepage:65001', '/target:winexe', '/platform:x64', '/optimize+', '/unsafe',

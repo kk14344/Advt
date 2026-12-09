@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-09T13:25:35Z",
+  "updatedAt": "2026-12-09T16:28:03Z",
   "channels": {
     "official": {
       "version": "1.1.2",
@@ -15,16 +15,16 @@
       "releaseUrl": "https://github.com/kk14344/Advt/releases/tag/official-v1.1.2"
     },
     "testpvp": {
-      "version": "1.1.3",
-      "tag": "testpvp-v1.1.3",
+      "version": "1.1.4",
+      "tag": "testpvp-v1.1.4",
       "fileName": "冒险与挖矿自动助手-测试服PvP版.exe",
       "assetName": "AandmAuto-TestPvP.exe",
-      "sha256": "5c6b1b40caeb5a3845dc3a4e50397a48f405901247dac2fbd98470ba96c3e972",
-      "size": 6091264,
-      "publishedAt": "2026-12-09T13:25:35Z",
+      "sha256": "3a1882c5ae86a91470d673f669975bcaad41cf4278b45837b7fc8071b4241563",
+      "size": 6106112,
+      "publishedAt": "2026-12-09T16:28:03Z",
       "notes": "Merge remote-tracking branch 'origin/main'",
-      "downloadUrl": "https://github.com/kk14344/Advt/releases/download/testpvp-v1.1.3/AandmAuto-TestPvP.exe",
-      "releaseUrl": "https://github.com/kk14344/Advt/releases/tag/testpvp-v1.1.3"
+      "downloadUrl": "https://github.com/kk14344/Advt/releases/download/testpvp-v1.1.4/AandmAuto-TestPvP.exe",
+      "releaseUrl": "https://github.com/kk14344/Advt/releases/tag/testpvp-v1.1.4"
     },
     "lowload": {
       "version": "1.1.3",

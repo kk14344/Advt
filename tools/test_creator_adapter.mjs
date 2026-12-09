@@ -844,6 +844,7 @@ test('toggling skipOneDemonKeyChest invalidates cached route to chest 44 and avo
     block: k => blocks.get(k), pick: () => ({ ID: 1, efficiency: 1, destroy_level: 10 }), duration: k => (blocks.get(k) || {}).need_time1 || 0.2,
     stream: { revision: 1, tiles, events: [], get: (x, y) => (tiles.get(x + ':' + y) || {}).kind, loaded: () => true },
     consume() {}, pendingOre: () => false, recovery: () => ({ count: snapshot.dig_count }),
+    connected(p) { return [[p.x - 1, p.y], [p.x + 1, p.y], [p.x, p.y - 1], [p.x, p.y + 1]].some(([x, y]) => tiles.get(x + ':' + y)?.kind === 1); },
     dig(p) {
       return { id: 'world.dig.' + p.x, name: 'dig_block', body: { position: p, open_random_event: true }, validate() {
         tiles.set(p.x + ':' + p.y, { x: p.x, y: p.y, kind: 1 }); snapshot.cur_position = p; snapshot.dig_count--; world.revision++;
@@ -1091,6 +1092,75 @@ test('reward receipt reset failure never loops the event retry', async () => {
   await r.clock.advance(100); r.C.tickOnce(); await flush();
   await r.clock.advance(3000); r.C.tickOnce(); await flush();
   assert.ok(prepareCalls <= 4, 'a permanently poisoned receipt must not retry forever: ' + prepareCalls);
+});
+
+test('C.rpc falls back to the module cache when the decoded reply body is empty', async () => {
+  const r = runtime();
+  r.set('query_mail_info', { mail_list: [{ id: 7, mail_type: 1, detail_id: 0, extra_num: 1, create_time: 1, source: 0, mark_read: false }] });
+  r.session.gameplay = async name => ({ name: name + '_ret', body: {}, session: 1 });
+  const reply = await r.C.rpc('query_mail_info', {});
+  assert.ok(Array.isArray(reply.mail_list), 'empty decoded body must fall back to the module cache: ' + JSON.stringify(reply));
+  assert.equal(reply.mail_list.length, 1);
+});
+
+test('a missing mail_list is treated as an empty inbox and does not abort the daily', async () => {
+  const r = dailyFixture();
+  r.set('query_mail_info', {});
+  r.on('take_check_in_reward', { result: 'success', mark: 1, check_in_count: 3 });
+  const out = await task(r, 'daily', { scope: ['dailyMail', 'dailyCheckinAll'] });
+  assert.equal(out.done, true);
+  assert.equal(out.error, false, 'an empty mail reply must not fail the whole daily: ' + JSON.stringify(out));
+  assert.equal(r.calls('open_mail').length, 0);
+  // The following step must still have run.
+  assert.equal(r.calls('take_check_in_reward').length, 1, 'later daily steps must still execute');
+  const mailRow = out.dailyReport.rows.find(row => row.name === 'dailyMail');
+  assert.equal(mailRow.status, '部分完成');
+  assert.ok(mailRow.retry, 'the skipped mail step must be marked retryable');
+});
+
+test('a missing friends list is treated as empty and does not abort the daily', async () => {
+  const r = dailyFixture();
+  r.set('query_social_info', {});
+  r.on('take_check_in_reward', { result: 'success', mark: 1, check_in_count: 3 });
+  const out = await task(r, 'daily', { scope: ['dailyGiftAll', 'dailyCheckinAll'] });
+  assert.equal(out.done, true);
+  assert.equal(out.error, false, 'an empty social reply must not fail the whole daily: ' + JSON.stringify(out));
+  assert.equal(r.calls('send_gift').length, 0);
+  assert.equal(r.calls('take_check_in_reward').length, 1, 'later daily steps must still execute');
+  // The guard itself must run: without it the loop throws a TypeError on the
+  // undefined friends array and the step degrades to 未确认.
+  const giftRow = out.dailyReport.rows.find(row => row.name === 'dailyGiftAll');
+  assert.equal(giftRow.status, '部分完成', 'the empty-list guard must handle the reply: ' + JSON.stringify(giftRow));
+  assert.ok(giftRow.detail.includes('好友列表'), 'the skip reason must be recorded: ' + giftRow.detail);
+});
+
+test('a step that already sent a write still aborts the daily', async () => {
+  const r = dailyFixture();
+  r.set('query_mail_info', { mail_list: [{ id: 901, mark_read: false }] });
+  // open_mail succeeds, then the post-write assertion fails: an uncertain
+  // consumptive write must stop the sequence, not be recorded and skipped.
+  r.on('open_mail', () => ({ result: 'success', id: 999 }));
+  const out = await task(r, 'daily', { scope: ['dailyMail', 'dailyCheckinAll'] }, true);
+  assert.equal(out.error, true, 'a post-write validation failure must abort: ' + JSON.stringify(out));
+  assert.equal(r.calls('take_check_in_reward').length, 0, 'no later step may run after an uncertain write');
+  const mailRow = out.dailyReport.rows.find(row => row.name === 'dailyMail');
+  assert.equal(mailRow.status, '未确认');
+  assert.equal(mailRow.retry, false, 'an uncertain write must not be marked retryable');
+});
+
+test('a read-only step failure is recorded and the daily continues', async () => {
+  const r = dailyFixture();
+  // A pre-write read failure: no mutation was dispatched, so the step may be
+  // recorded and the remaining daily tasks must still run.
+  r.on('query_vip', () => { throw new Error('活动状态尚未同步'); });
+  r.on('take_check_in_reward', { result: 'success', mark: 1, check_in_count: 3 });
+  const out = await task(r, 'daily', { scope: ['dailyVipReward', 'dailyCheckinAll'] });
+  assert.equal(out.done, true);
+  assert.equal(r.calls('take_check_in_reward').length, 1, 'a read-only failure must not abort later steps: ' + JSON.stringify(out));
+  const vipRow = out.dailyReport.rows.find(row => row.name === 'dailyVipReward');
+  assert.ok(vipRow, 'the failed step must still be reported');
+  assert.notEqual(vipRow.status, '已处理');
+  assert.ok(vipRow.retry, 'a recoverable read failure must be retryable');
 });
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await runTests(tests, 'Creator adapter');

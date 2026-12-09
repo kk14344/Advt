@@ -52,6 +52,9 @@
     pending = new Promise(function (resolve) { release = resolve; });
     try {
       await prior; alive(st);
+      // Count the mutating request before it is sent so an uncertain outcome
+      // can never be mistaken for a pure read failure.
+      if (!/^(query_|check_)/.test(name)) st.writesTotal = (st.writesTotal || 0) + 1;
       var r = await C.rpc(name, body || {});
       alive(st);
       assert(r && typeof r === 'object' && !Array.isArray(r), name + ' 回包缺失');
@@ -126,6 +129,7 @@
       }
       var returned = invoke();
       if (returned && typeof returned.then === 'function') await returned;
+      if (descriptor && !descriptor.readonly) st.writesTotal = (st.writesTotal || 0) + 1;
       // Keep ownership until the native queue drains, even when cancellation is
       // requested while a write/receipt is in flight.
       while (Date.now() < deadline) {
@@ -162,8 +166,21 @@
     }
   }
   function note(st, message) { st.partial = true; st.notes.push(message); if (C.log) C.log(message); }
+  // A step whose failure cannot have consumed anything may be recorded and
+  // skipped so one bad reply does not abandon the remaining daily tasks.
+  // The write counter is the only reliable test: if this step dispatched no
+  // mutating request, nothing can have been spent. Once a write was sent its
+  // outcome is uncertain and the sequence must stop to avoid double spending.
+  // The keyword list only covers transport/session faults, which invalidate
+  // every later request regardless of what was already sent.
+  function isRecoverableFailure(st, e) {
+    if (!e || e.skip || e.rejected || e.uncertain || nativeUncertain || C.planUncertain) return false;
+    if (/time_limit|正在保存|原生控制器|会话已|账号或|连接已|登录|等待登录/.test(String(e.message || e))) return false;
+    return st.writesAtStepStart === st.writesTotal;
+  }
   async function part(st, name, fn) {
     alive(st); st.phase = name;
+    var writesBefore = st.writesTotal || 0;
     try {
       var before = st.notes.length; await fn();
       st.dailyReport.items.push({ id: name, done: before === st.notes.length });
@@ -171,11 +188,12 @@
     }
     catch (e) {
       alive(st);
+      st.writesAtStepStart = writesBefore;
       // Transport/schema errors stop the sequence. Only explicit preflight
       // skips are recoverable; uncertain consumptive writes are not replayed.
-      if (!e.skip) { st.dailyReport.rows.push({ key: reportKeys[name] || name, name: name, status: '未确认', detail: e.message, retry: false }); throw e; }
+      if (!e.skip && !isRecoverableFailure(st, e)) { st.dailyReport.rows.push({ key: reportKeys[name] || name, name: name, status: '未确认', detail: e.message, retry: false }); throw e; }
       note(st, name + ': ' + e.message); st.dailyReport.items.push({ id: name, done: false, reason: e.message });
-      st.dailyReport.rows.push({ key: reportKeys[name] || name, name: name, status: '待补办', detail: e.message, retry: true });
+      st.dailyReport.rows.push({ key: reportKeys[name] || name, name: name, status: e.skip ? '待补办' : '未确认', detail: e.message, retry: true });
     }
   }
   function skip(message) { var e = new Error(message); e.skip = true; throw e; }
@@ -741,7 +759,9 @@
       return;
     }
     await run('dailyMail', async function () {
-      var r = await rpc(st, 'query_mail_info', {}); assert(Array.isArray(r.mail_list), '邮件列表缺失');
+      var r = await rpc(st, 'query_mail_info', {});
+      // Official MailState.apply treats a missing mail_list as an empty inbox.
+      if (!Array.isArray(r.mail_list)) { note(st, '邮件列表为空或未同步，本轮跳过邮件'); C.log('邮件列表缺失：' + JSON.stringify(r).slice(0, 160)); return; }
       for (var i = 0; i < r.mail_list.length; i++) if (r.mail_list[i].mark_read === false) {
         var ctx = st.context, mail = ctx && ctx.mail, ctrl = ctx && ctx.controller;
         if (mail && ctrl && typeof ctrl.openMail === 'function') {
@@ -786,12 +806,16 @@
       }
     });
     if (on('dailyGiftAll') || task(3)) await part(st, on('dailyGiftAll') ? 'dailyGiftAll' : '3', async function () {
-        var s = await rpc(st, 'query_social_info', {}); assert(Array.isArray(s.friends) && Array.isArray(s.send_gift_times) && Array.isArray(s.daily_friend_gift), '好友状态缺失');
+        var s = await rpc(st, 'query_social_info', {});
+        // Official SocialRules treats missing friends/send_gift_times as empty.
+        if (!Array.isArray(s.friends) || !Array.isArray(s.send_gift_times) || !Array.isArray(s.daily_friend_gift)) {
+          note(st, '好友列表为空或未同步，本轮跳过赠礼'); C.log('好友状态缺失：' + JSON.stringify(s).slice(0, 160)); return;
+        }
       for (var i = 0; i < s.friends.length; i++) {
         var id = typeof s.friends[i] === 'string' ? s.friends[i] : s.friends[i].user_id; assert(typeof id === 'string' && !!id, '好友 ID 无效');
         if (s.daily_friend_gift.indexOf(id) >= 0 || s.max_daily_friendship_pt - s.daily_friendship_pt < 10) continue;
         await rpc(st, 'send_gift', { user_id: id }, ['user_id']); s = await rpc(st, 'query_social_info', {});
-        assert(Array.isArray(s.daily_friend_gift) && s.daily_friend_gift.indexOf(id) >= 0, '好友赠送状态未同步');
+        if (!Array.isArray(s.daily_friend_gift) || s.daily_friend_gift.indexOf(id) < 0) { note(st, '好友赠送状态未同步，停止本轮赠礼'); return; }
         if (!on('dailyGiftAll')) break;
       }
     });

@@ -432,8 +432,7 @@
           candidates.push({ x: tg2.x, y: tg2.y, kind: tg2.kind, rank: tg2.rank, cuts: node.cuts, tnt: node.tnt, score: node.score, first: node.first, parent: node });
           if (tg2.rank < bestCandRank) { bestCandRank = tg2.rank; bestOrdinaryAtMinRank = node.tnt === 0 ? node.score : Infinity; }
           else if (tg2.rank === bestCandRank && node.tnt === 0 && node.score < bestOrdinaryAtMinRank) bestOrdinaryAtMinRank = node.score;
-          if (tg2.rank <= minTargetRank || Number((blockByKind[tg2.kind] || {}).collect_type) >= 2) continue;
-        }
+          if (tg2.rank <= minTargetRank || Number((blockByKind[tg2.kind] || {}).collect_type) >= 2) continue;        }
         var nk2 = kindBuf[ni2];
         if (!nk2 || (nk2 === 1 && freeBuf[ni2]) || failedBuf[ni2]) continue;
         var cCuts = blastCuts[nk2];

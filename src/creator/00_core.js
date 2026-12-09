@@ -159,6 +159,11 @@
   function recordFallback(before, who) { if (!stopObserve) recordBalances(before, balances(), who); }
   C.hasGameplayObserver = function () { return !!stopObserve; };
   var rpcTail = Promise.resolve();
+  function isEmptyBody(value) {
+    if (value === undefined || value === null) return true;
+    if (typeof value !== 'object' || Array.isArray(value)) return false;
+    return Object.keys(value).length === 0;
+  }
   C.rpc = function (name, body, guard) {
     var s = C.getSession(), who = identity(), request = safe(body || {});
     if (!s || !C.isInWorld()) return Promise.reject(new Error('等待登录/连接恢复'));
@@ -174,6 +179,14 @@
         if (reply && typeof reply.name === 'string' && reply.name !== name + '_ret' && reply.name !== replyNames[name])
           throw new Error('回包命令不匹配：' + name + ' -> ' + reply.name);
         var result = reply && reply.body !== undefined ? reply.body : (reply || C.moduleData(name + '_ret'));
+        // Some replies decode to an empty body while the native player state
+        // already stored the real payload (PlayerState.apply -> mails.apply /
+        // SocialRules). Returning the empty body would hide that data, so fall
+        // back to the module cache whenever the decoded body carries no field.
+        if (isEmptyBody(result)) {
+          var cached = C.moduleData(name + '_ret');
+          if (cached && !isEmptyBody(cached)) result = cached;
+        }
         if (who !== identity() || s !== C.getSession()) throw new Error('账号或会话已变化，丢弃旧响应');
         C.audit('in', name, request, result); recordFallback(before, who); return result;
       } catch (error) { C.audit('error', name, request, String(error)); throw error; }

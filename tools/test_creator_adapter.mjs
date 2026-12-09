@@ -1043,4 +1043,54 @@ test('C.runPlan captures matching outcome ID across concurrent readOnly outcomes
   assert.equal(reply.event_id, 99);
 });
 
+test('poisoned reward receipt is reset and the chest event is retried once', async () => {
+  const r = miningFixture({ info: { golem_num: 1, block_list: [{ x: 0, y: 0, kind: 1 }, { x: 1, y: 0, kind: 27 }] } });
+  let cancels = 0, poisoned = true;
+  r.port.mailRewards = { cancel() { cancels++; poisoned = false; } };
+  r.tables.set('adventure_event', [{ ID: 6000001, event_type: 4 }]);
+  let prepareCalls = 0;
+  r.on('query_golem_info', body => ({ result: 'success', cur_position: body, event_id: 6000001, endtime: 0 }));
+  r.set('query_adventure_maze_list', { event_cd_list: [], event_fail_time_list: [] });
+  r.set('query_bag_info', { max_count: 30, item_list: [] });
+  r.set('query_resource_list', {});
+  r.on('dig_block', body => {
+    prepareCalls++;
+    if (poisoned) throw new Error('奖励明细暂未完整读取');
+    // Mirror the real server: a solved event tile becomes empty air.
+    r.info.cur_position = body.position; r.info.cur_block_type = 1;
+    r.info.block_list = [{ x: 0, y: 0, kind: 1 }, { x: 1, y: 0, kind: 1 }];
+    r.set('query_mining_info', r.info);
+    return { result: 'success', cur_position: body.position, block_list: '0,0,1|1,0,1|' };
+  });
+  r.on('solve_adventure_event', body => ({ result: 'success', event_id: body.event_id }));
+  r.set('query_troop_info', {});
+  r.set('query_user_base_info', { battle_point: 1000 });
+  Object.assign(r.C.cfg, { enabled: true, autoGolem: true, autoMine: true });
+  await r.pumpMining();
+  await r.clock.advance(100); r.C.tickOnce(); await flush();
+  await r.until(() => !r.C.miningRuntime.pending && r.C.miningRuntime.stats.golem >= 1, 'chest retry did not complete');
+  assert.ok(cancels >= 1, 'poisoned receipt must be reset');
+  assert.ok(prepareCalls >= 2, 'event must be retried after resetting the receipt');
+  assert.equal(r.C.miningRuntime.stats.golem, 1, 'retry must recover the chest');
+});
+
+test('reward receipt reset failure never loops the event retry', async () => {
+  const r = miningFixture({ info: { golem_num: 1, block_list: [{ x: 0, y: 0, kind: 1 }, { x: 1, y: 0, kind: 27 }] } });
+  let cancels = 0;
+  r.port.mailRewards = { cancel() { cancels++; throw new Error('cancel failed'); } };
+  r.tables.set('adventure_event', [{ ID: 6000001, event_type: 4 }]);
+  let prepareCalls = 0;
+  r.on('query_golem_info', body => ({ result: 'success', cur_position: body, event_id: 6000001, endtime: 0 }));
+  r.set('query_adventure_maze_list', { event_cd_list: [], event_fail_time_list: [] });
+  r.set('query_bag_info', { max_count: 30, item_list: [] });
+  r.set('query_resource_list', {});
+  r.on('dig_block', () => { prepareCalls++; throw new Error('奖励明细暂未完整读取'); });
+  r.on('solve_adventure_event', body => ({ result: 'success', event_id: body.event_id }));
+  Object.assign(r.C.cfg, { enabled: true, autoGolem: true, autoMine: true });
+  await r.pumpMining();
+  await r.clock.advance(100); r.C.tickOnce(); await flush();
+  await r.clock.advance(3000); r.C.tickOnce(); await flush();
+  assert.ok(prepareCalls <= 4, 'a permanently poisoned receipt must not retry forever: ' + prepareCalls);
+});
+
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await runTests(tests, 'Creator adapter');

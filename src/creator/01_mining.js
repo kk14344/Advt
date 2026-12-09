@@ -679,8 +679,27 @@
     if (!refreshed) await query();
     if (M.snapshot.dig_count <= before) { M.refillBlocked = true; throw new Error('补充后矿镐未增加，停止重复消耗'); }
   }
+  // MailRewardReceipts keeps one receipt per action. Once a receipt's entries
+  // overflow the engine's 512-entry cap it keeps a permanent `issue`, so every
+  // later reward read fails with "奖励明细暂未完整读取". Reset it so one bad
+  // receipt cannot poison the rest of a long chest streak.
+  function resetRewardReceipt() {
+    try {
+      var session = C.getSession(), roster = C.getRoster();
+      var port = (roster && roster.port) || (session && session.port) || C.getPlayer();
+      var receipts = port && port.mailRewards;
+      if (!receipts || typeof receipts.cancel !== 'function') return false;
+      receipts.cancel();
+      return true;
+    } catch (e) { return false; }
+  }
+  function rewardReceiptPoisoned(error) {
+    var text = String(error && error.message || error);
+    return text.indexOf('奖励明细') >= 0 || text.indexOf('奖励收据') >= 0 || text.indexOf('奖励实例') >= 0;
+  }
   async function eventTarget(t) {
-    var w = M.world, generation = M.generation, info, solvedMonster = false;
+    var w = M.world, generation = M.generation, info, solvedMonster = false, retried = false;
+    async function runEvent() {
     if (w) { await execute(w.queryMonster(t)); info = w.event && { event_id: w.event.id, endtime: w.event.deadline }; }
     else { info = success(await C.rpc('query_golem_info', { x: t.x, y: t.y }), 'query_golem_info'); if (!pos(info.cur_position) || key(info.cur_position) !== key(t)) throw new Error('矿区事件回包位置不一致'); }
     if (!info || !info.event_id || generation !== M.generation) throw new Error('矿区事件已变化');
@@ -714,11 +733,24 @@
       var prepared = success(await mutate('dig_block', { position: { x: t.x, y: t.y }, open_random_event: C.cfg.autoTreasureEvent === true }), 'dig_block');
       if (!pos(prepared.cur_position) || key(prepared.cur_position) !== key(t)) throw new Error('事件准备位置不一致');
       if (Number((block(t.kind) || {}).collect_type) !== 5 && C.cfg.enabled) { var solved = await mutate('solve_adventure_event', { event_id: info.event_id }); if (solved.event_id !== info.event_id) throw new Error('矿区战斗事件不一致'); recordBattle(solved); if (solved.result !== 'battle_failure') success(solved, 'solve_adventure_event'); if (solved.result === 'battle_failure') { M.failed.set(key(t), Date.now() + 120000); await query(); return; } }
-      for (var name of ['query_resource_list', 'query_adventure_maze_list', 'query_bag_info', 'query_troop_info', 'query_user_base_info']) await C.rpc(name, {});
+        for (var name of ['query_resource_list', 'query_adventure_maze_list', 'query_bag_info', 'query_troop_info', 'query_user_base_info']) await C.rpc(name, {});
+      }
+    }
+    try {
+      await runEvent();
+    } catch (e) {
+      // A poisoned reward receipt is a client-side validation failure: the
+      // server never consumed the chest, so one clean retry recovers it.
+      if (retried || !rewardReceiptPoisoned(e)) throw e;
+      retried = true;
+      resetRewardReceipt();
+      C.log('奖励明细读取失败，已重置收据并重试：' + String(e && e.message || e));
+      await runEvent();
     }
     if (t.kind === 27 || t.kind === 28) M.stats.golem++;
     else if (allowedChest(t.kind)) M.stats.chest++;
     else if (t.rank === 1) M.stats.boss++;
+    if (resetRewardReceipt()) M.receiptResetAt = Date.now();
     if (w && solvedMonster) consumeWorld(w); else await query();
     M.search = null;
   }

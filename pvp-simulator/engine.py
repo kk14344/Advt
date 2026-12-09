@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from lupa import LuaRuntime
+from battle_v2 import normalize_talents, public_catalog, run_native
 
 DEFAULT_DATA_DIR = Path(os.environ.get('PVP_DATA_DIR', r'F:\codex1\tmp\test-server-pvp'))
 DEFAULT_PROFILE_PATH = Path(__file__).resolve().parent / 'account_profile.json'
@@ -1135,6 +1136,8 @@ class SimulatorEngine:
         cult = team.get('cultivation', DEFAULT_CULTIVATION)
         stats_ov = team.get('stats_override')
         title_bonus = team.get('title_bonus')
+        talents = normalize_talents(team.get('battle_v2_talents'),
+                                    [int(self.mercs[tid].get('genre', 0)) for tid in tids])
 
         return {
             'name': team.get('name', 'Custom'),
@@ -1148,6 +1151,7 @@ class SimulatorEngine:
             'cultivation': [[int(c[0]), int(c[1])] for c in cult],
             'stats_override': stats_ov,
             'title_bonus': title_bonus,
+            'battle_v2_talents': talents,
         }
 
     def validate_team(
@@ -1332,6 +1336,8 @@ class SimulatorEngine:
                 'no_runes': bool(mp.get('no_runes', False)),
                 'mirror_runes': mp.get('mirror_runes', None),
             },
+            'battle_v2_talents': norm['battle_v2_talents'],
+            'battle_engine': 'battle_v2' if norm['battle_v2_talents'] is not None else 'legacy',
         }
 
     def _prepare_match(
@@ -1381,6 +1387,11 @@ class SimulatorEngine:
         symmetric: bool = True,
         mode_overrides: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        if type(runs_each) is not int or runs_each < 1:
+            raise ValueError('runs_each must be a positive integer')
+        if self._uses_battle_v2(team_a, team_b):
+            return self._run_battle_v2('series', team_a, team_b, mode, use_title, mode_overrides,
+                                       runs=runs_each, seed=seed, symmetric=symmetric)
         ta, tb, ra, rb, ca, cb, ova, ovb = self._prepare_match(team_a, team_b, mode, use_title, mode_overrides)
 
         w1, l1, d1 = self.lua.globals().sim_series(ta, tb, ra, rb, runs_each, seed, ca, cb, ova, ovb)
@@ -1412,6 +1423,9 @@ class SimulatorEngine:
         forced_first: str | None = None,
         mode_overrides: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
+        if self._uses_battle_v2(team_a, team_b):
+            return self._run_battle_v2('trace', team_a, team_b, mode, use_title, mode_overrides,
+                                       seed=seed, forced_first=forced_first)
         ta, tb, ra, rb, ca, cb, ova, ovb = self._prepare_match(team_a, team_b, mode, use_title, mode_overrides)
 
         res, aa, bb, trace = self.lua.globals().sim_trace_one(ta, tb, ra, rb, seed, forced_first, ca, cb, ova, ovb)
@@ -1444,12 +1458,42 @@ class SimulatorEngine:
             'events': events,
         }
 
+    @staticmethod
+    def _uses_battle_v2(team_a: dict[str, Any], team_b: dict[str, Any]) -> bool:
+        return any(team.get('battle_v2_talents') is not None for team in (team_a, team_b))
+
+    def _run_battle_v2(self, op: str, team_a: dict[str, Any], team_b: dict[str, Any], mode: str,
+                       use_title: bool, mode_overrides: dict[str, Any] | None, **options: Any) -> dict[str, Any]:
+        norms = [self.normalize_team(team) for team in (team_a, team_b)]
+        ta, tb, ra, rb, ca, cb, ova, ovb = self._prepare_match(team_a, team_b, mode, use_title, mode_overrides)
+        effective = self.lua.globals().sim_apply_runes(ta, tb, ra, rb, ova, ovb)
+        config_ids = {1000001}
+        teams = []
+        for i, t in enumerate(effective):
+            skills = [dict(self.cfg['active_skill'][str(int(t.skills[j].ID))]) for j in range(1, len(t.skills) + 1)]
+            config_ids.update(int(skill['ID']) for skill in skills)
+            foe_runes = rb if i == 0 else ra
+            teams.append({**{p: int(t[p]) for p in PROPS}, 'max_bp': int(t.max_bp),
+                          'shield': int(t.shield), 'resist_lethal_num': int(t.resist_lethal_num),
+                          'skills': skills, 'permanent_seals': {str(k): bool(v) for k, v in t.permanent_seals.items()},
+                          'coop_skill_ids': {str(k): bool(v) for k, v in t.coop_skill_ids.items()},
+                          'cultivation': self._effective_cultivation(norms[i], self.get_mode_profile(mode, mode_overrides)),
+                          'talents': norms[i]['battle_v2_talents'],
+                          'defense_before_enemy_debuff': int(t.defense - foe_runes[6])})
+        config = {'active': [self.cfg['active_skill'][str(sid)] for sid in sorted(config_ids)],
+                  'buffers': [{**row, 'factor': round(row['factor'] * 100)} for row in self.cfg['skill_buffer'].values()]}
+        result = run_native({'op': op, 'teams': teams, 'config': config, **options})
+        result.update(battle_engine='battle_v2', talent_rules_version=public_catalog()['rulesVersion'],
+                      talent_points=[n['battle_v2_talents']['used'] if n['battle_v2_talents'] else 0 for n in norms])
+        return result
+
     def get_catalog(self) -> dict[str, Any]:
         mercs_list = [
             {
                 'id': tid,
                 'name': row['name'],
                 'quality': row.get('quality', 0),
+                'genre': row.get('genre', 0),
                 'cap': 1 if tid == LEADER_TID else self.caps[tid],
                 'can_wash': bool(row.get('can_upgrade_force')),
                 'is_leader': tid == LEADER_TID,
@@ -1469,4 +1513,5 @@ class SimulatorEngine:
             if self.runes[rid]['quality'] >= 5
         ]
         weapons_list = [{'id': wid, 'name': name} for wid, name in sorted(self.weapons.items())]
-        return {'mercenaries': mercs_list, 'runes': runes_list, 'weapons': weapons_list}
+        return {'mercenaries': mercs_list, 'runes': runes_list, 'weapons': weapons_list,
+                'battle_v2_talents': public_catalog()}

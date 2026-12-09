@@ -1,254 +1,220 @@
 #!/usr/bin/env node
-/**
- * Safe, lossless 5-rune switcher for 冒险与挖矿 (test-server).
- * Supports Chinese shorthand & IDs:
- *   node set_runes.mjs 5x防衰
- *   node set_runes.mjs 3x王衰+2x闪王
- *   node set_runes.mjs 59,59,59,59,59
- *
- * Hard rails: auto_compose=false, NEVER calls UpgradeRune, never touches any formation.
- */
+/** Lossless Creator rune switching. Only the active page changes; no draw/compose/upgrade. */
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { randomUUID } from 'node:crypto';
 
+export const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+export const isMain = url => !!process.argv[1] && url === pathToFileURL(path.resolve(process.argv[1])).href;
 const CDP_URL = 'http://127.0.0.1:19341/json/list';
-const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-
 const RUNE_ALIASES = {
-    '59': 59, '防衰': 59, '防御衰弱': 59, '防御衰减': 59,
-    '60': 60, '闪衰': 60, '闪避衰弱': 60, '闪避衰减': 60,
-    '61': 61, '先衰': 61, '先攻衰弱': 61, '先攻衰减': 61,
-    '62': 62, '王成': 62, '王者': 62, '王者成长': 62,
-    '63': 63, '王衰': 63, '王者衰弱': 63, '王者衰减': 63,
-    '64': 64, '先王': 64, '先攻王者': 64,
-    '65': 65, '闪王成': 65, '闪王成长': 65,
-    '66': 66, '防王': 66, '防御王者': 66,
-    '67': 67, '防王衰': 67, '防王衰弱': 67, '防御王者衰弱': 67,
-    '68': 68, '先王衰': 68, '先王衰弱': 68,
-    '69': 69, '闪王': 69, '闪王衰': 69, '闪王衰弱': 69, '闪王衰减': 69,
-    '75': 75, '先防': 75, '先攻防御': 75,
+    '59':59, '防衰':59, '防御衰弱':59, '防御衰减':59,
+    '60':60, '闪衰':60, '闪避衰弱':60, '闪避衰减':60,
+    '61':61, '先衰':61, '先攻衰弱':61, '先攻衰减':61,
+    '62':62, '王成':62, '王者':62, '王者成长':62,
+    '63':63, '王衰':63, '王者衰弱':63, '王者衰减':63,
+    '64':64, '先王':64, '先攻王者':64,
+    '65':65, '闪王成':65, '闪王成长':65,
+    '66':66, '防王':66, '防御王者':66,
+    '67':67, '防王衰':67, '防王衰弱':67, '防御王者衰弱':67,
+    '68':68, '先王衰':68, '先王衰弱':68,
+    '69':69, '闪王':69, '闪王衰':69, '闪王衰弱':69, '闪王衰减':69,
+    '75':75, '先防':75, '先攻防御':75,
 };
-
 export function parseRuneSpec(spec) {
     const out = [];
-    const s = String(spec || '').trim().replace(/×/g, 'x').replace(/\*/g, 'x');
-    if (!s) return out;
-    for (const part of s.split(/[+,，]+/).map(x => x.trim()).filter(Boolean)) {
-        const m = part.match(/^(\d+)\s*x\s*(.+)$/i) || part.match(/^(.+?)\s*x\s*(\d+)$/i);
-        if (m) {
-            const isFirstNum = /^\d+$/.test(m[1]) && Number(m[1]) <= 5;
-            const cnt = Number(isFirstNum ? m[1] : m[2]);
-            const key = (isFirstNum ? m[2] : m[1]).trim();
-            const tid = RUNE_ALIASES[key] || Number(key);
-            if (!tid || Number.isNaN(tid)) throw new Error(`Unknown rune alias: ${key}`);
-            for (let i = 0; i < cnt; i++) out.push(tid);
-        } else {
-            const tid = RUNE_ALIASES[part] || Number(part);
-            if (!tid || Number.isNaN(tid)) throw new Error(`Unknown rune alias: ${part}`);
-            out.push(tid);
+    const text = String(spec || '').trim().replace(/[×*]/g, 'x');
+    for (const part of text.split(/[+,，]+/).map(s => s.trim()).filter(Boolean)) {
+        const match = part.match(/^(\d+)\s*x\s*(.+)$/i) || part.match(/^(.+?)\s*x\s*(\d+)$/i);
+        let key = part, count = 1;
+        if (match) {
+            const firstCount = /^\d+$/.test(match[1]) && Number(match[1]) <= 5;
+            count = Number(firstCount ? match[1] : match[2]);
+            key = (firstCount ? match[2] : match[1]).trim();
         }
+        const tid = RUNE_ALIASES[key] || Number(key);
+        if (!Number.isSafeInteger(tid) || tid <= 0) throw new Error(`Unknown rune alias: ${key}`);
+        if (!Number.isSafeInteger(count) || count < 1 || count > 5 || out.length + count > 5)
+            throw new Error('Rune specification must contain exactly five slots');
+        for (let i = 0; i < count; i++) out.push(tid);
     }
     return out;
 }
+export function validateFid(value) {
+    const n = Number(value);
+    if (!Number.isInteger(n) || n < 1 || n > 5) throw new Error('Formation must be F1..F5 (default F5)');
+    return n;
+}
 
-export async function setRunesLive(spec) {
-    const t0 = Date.now();
-    const target = Array.isArray(spec) ? spec.map(Number) : parseRuneSpec(spec);
-    if (target.length !== 5) throw new Error(`Need exactly 5 runes, got ${target.length}: ${JSON.stringify(target)}`);
+export function assertSnapshotComplete(snapshot, label = 'Creator snapshot') {
+    if (!snapshot || typeof snapshot !== 'object' || Array.isArray(snapshot)) throw new Error(`${label} is missing or invalid`);
+    if (snapshot.ok === false) throw new Error(`${label}: ${snapshot.err || 'backend rejected snapshot'}`);
+    if (snapshot.incomplete !== undefined && (!Array.isArray(snapshot.incomplete) || snapshot.incomplete.length))
+        throw new Error(`${label} is incomplete: ${Array.isArray(snapshot.incomplete) ? snapshot.incomplete.join('; ') : 'invalid incomplete marker'}`);
+    return snapshot;
+}
 
-    const pages = await (await fetch(CDP_URL)).json();
-    const page = pages.find(p => p.type === 'page' && p.url.startsWith('https://47.101.70.170/'));
-    if (!page) throw new Error('Game page not found on CDP 127.0.0.1:19341 (please open helper first)');
-
-    const ws = new WebSocket(page.webSocketDebuggerUrl);
-    await new Promise((res, rej) => { ws.onopen = res; ws.onerror = rej; });
-    let seq = 1;
-    const evalLua = (lua) => new Promise((resolve, reject) => {
-        const id = seq++;
-        const onMsg = (ev) => {
-            const m = JSON.parse(ev.data);
-            if (m.id !== id) return;
-            ws.removeEventListener('message', onMsg);
-            if (m.error || m.result?.exceptionDetails) return reject(new Error(JSON.stringify(m.error || m.result.exceptionDetails)));
-            resolve(m.result?.result?.value);
-        };
-        ws.addEventListener('message', onMsg);
-        ws.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression: `window.__MWA_APP.runLua(${JSON.stringify(lua)})`, returnByValue: true } }));
+/** Shared transport for the four CLI tools. No game RPC is retried after a timeout. */
+export async function openCreatorBridge() {
+    const response = await fetch(process.env.PVP_CDP_URL || CDP_URL, { signal: AbortSignal.timeout(5000) });
+    if (!response.ok) throw new Error(`CDP discovery failed: HTTP ${response.status}`);
+    const pages = await response.json();
+    const page = Array.isArray(pages) && pages.find(p => p.type === 'page' &&
+        typeof p.url === 'string' && p.url.startsWith('https://47.101.70.170/'));
+    if (!page?.webSocketDebuggerUrl) throw new Error('Game page not found on CDP 127.0.0.1:19341; open the test-server helper first');
+    const ws = new WebSocket(page.webSocketDebuggerUrl), pending = new Map();
+    let sequence = 0;
+    const rejectPending = message => {
+        for (const p of pending.values()) { clearTimeout(p.timer); p.reject(new Error(message)); }
+        pending.clear();
+    };
+    ws.addEventListener('message', event => {
+        let message;
+        try { message = JSON.parse(String(event.data)); } catch { return; }
+        const item = pending.get(message.id);
+        if (!item) return;
+        pending.delete(message.id); clearTimeout(item.timer);
+        if (message.error || message.result?.exceptionDetails)
+            item.reject(new Error(JSON.stringify(message.error || message.result.exceptionDetails)));
+        else item.resolve(message.result?.result?.value);
     });
-
+    ws.addEventListener('close', () => rejectPending('CDP connection closed; no operation was retried'));
+    ws.addEventListener('error', () => rejectPending('CDP transport failed; no operation was retried'));
+    const close = () => { rejectPending('CDP client closed'); ws.close(); };
     try {
-        const conn = await evalLua(`local n = require "util.network"; return n and n.IsConnected and n:IsConnected() or false`);
-        if (!conn) throw new Error('Game client is disconnected from server; please reconnect in helper first.');
-
-        const lua = `
-        local rl = require "logic.rune"
-        local net = require "util.network"
-        local target = { ${target.join(', ')} }
-        if rl.SetSelectedAutoCompose then rl:SetSelectedAutoCompose(false) end
-
-        if not _G.__ANTIGRA_ORIG_DISPATCH then _G.__ANTIGRA_ORIG_DISPATCH = net.event_listener.Dispatch end
-        if rl.QueryRuneLoadouts and not _G.__ANTIGRA_ORIG_QUERY_RUNE_LOADOUTS then _G.__ANTIGRA_ORIG_QUERY_RUNE_LOADOUTS = rl.QueryRuneLoadouts end
-        local orig = _G.__ANTIGRA_ORIG_DISPATCH
-        local orig_ql = _G.__ANTIGRA_ORIG_QUERY_RUNE_LOADOUTS
-        if orig_ql then rl.QueryRuneLoadouts = function(self) self.rune_query_pending = false; self.rune_query_needed = false; return false end end
-
-        local ST = { done = false, ok = false, err = nil, exchanges = 0, equips = 0, retries = 0, inflight = nil, ts = 0, logs = {} }
-        _G.__SET_RUNES = ST
-
-        local function restore()
-            net.event_listener.Dispatch = orig
-            if orig_ql then rl.QueryRuneLoadouts = orig_ql end
-        end
-        local function finish_ok()
-            ST.done = true; ST.ok = true
-            restore()
-            if orig_ql then pcall(function() rl:QueryRuneLoadouts() end) end
-        end
-        local function finish_err(msg)
-            ST.done = true; ST.ok = false; ST.err = msg
-            restore()
-        end
-
-        local function step()
-            if ST.done or ST.inflight then return end
-            if rl.SetSelectedAutoCompose then rl:SetSelectedAutoCompose(false) end
-            rl.rune_query_pending = false; rl.rune_query_needed = false; rl.rune_native_pending = 0
-            local all_runes = rl:GetRuneList() or {}
-            if #all_runes == 0 and not ST.queried then
-                ST.queried = true; ST.inflight = "query"; ST.ts = os.clock()
-                net:Send({ query_rune_info = {} })
-                return
-            end
-            local eq = rl:GetRuneEquipmentList() or {}
-            local need = {}
-            for _, tid in ipairs(target) do need[tid] = (need[tid] or 0) + 1 end
-
-            local chosen, used = {}, {}
-            for pos = 1, 5 do
-                local r = eq[pos]
-                if r and (r.level or 0) >= 20 and (need[r.template_id] or 0) > 0 and not used[r.rune_id] then
-                    chosen[pos] = r; used[r.rune_id] = true; need[r.template_id] = need[r.template_id] - 1
-                end
-            end
-            local rem = {}
-            for _, tid in ipairs(target) do
-                if (need[tid] or 0) > 0 then rem[#rem + 1] = tid; need[tid] = need[tid] - 1 end
-            end
-            local ri, slot_want = 1, {}
-            for pos = 1, 5 do
-                if not chosen[pos] then slot_want[pos] = rem[ri]; ri = ri + 1 end
-            end
-            for pos = 1, 5 do
-                if not chosen[pos] and slot_want[pos] then
-                    for _, r in ipairs(all_runes) do
-                        if r.template_id == slot_want[pos] and (r.level or 0) >= 20 and not used[r.rune_id] then
-                            chosen[pos] = r; used[r.rune_id] = true; break
-                        end
-                    end
-                end
-            end
-            for pos = 1, 5 do
-                if not chosen[pos] and slot_want[pos] then
-                    local want_tid = slot_want[pos]
-                    local low = nil
-                    for _, r in ipairs(all_runes) do
-                        if r.template_id == want_tid and not used[r.rune_id] then
-                            if not low or (r.level or 0) > (low.level or 0) then low = r end
-                        end
-                    end
-                    if not low then return finish_err("Bag has insufficient copies of rune tid=" .. tostring(want_tid)) end
-                    local donor = nil
-                    for _, r in ipairs(all_runes) do
-                        if (r.level or 0) >= 20 and not used[r.rune_id] and r.rune_id ~= low.rune_id then
-                            if not donor or ((r.equip_pos or 0) == 0 and (donor.equip_pos or 0) ~= 0) then donor = r end
-                        end
-                    end
-                    if not donor then return finish_err("No Lv20 donor rune available for ExchangeRuneProperty") end
-                    ST.inflight = "exch"; ST.ts = os.clock(); ST.exchanges = ST.exchanges + 1
-                    ST.logs[#ST.logs + 1] = string.format("ExchangeRuneProperty: tid=%d(rid=%s lv%d) <-> donor tid=%d(rid=%s lv%d)",
-                        low.template_id, tostring(low.rune_id), low.level or 0, donor.template_id, tostring(donor.rune_id), donor.level or 0)
-                    rl:ExchangeRuneProperty(low.rune_id, donor.rune_id)
-                    return
-                end
-            end
-            for pos = 1, 5 do
-                local want_r = chosen[pos]
-                local cur_r = eq[pos]
-                if not cur_r or cur_r.rune_id ~= want_r.rune_id then
-                    ST.inflight = "equip"; ST.ts = os.clock(); ST.equips = ST.equips + 1
-                    rl:EquipRune(pos, want_r)
-                    return
-                end
-            end
-            finish_ok()
-        end
-        _G.__SET_RUNES_STEP = step
-
-        net.event_listener.Dispatch = function(self, ev, msg, ...)
-            local r1, r2, r3 = orig(self, ev, msg, ...)
-            if not ST.done and (ev == "rune_exchange_ret" or ev == "equip_rune_ret" or ev == "query_rune_info_ret") then
-                ST.inflight = nil
-                local res = type(msg) == "table" and msg.result or "success"
-                if ev ~= "query_rune_info_ret" and res ~= "success" and res ~= "" then
-                    finish_err(ev .. " failed: " .. tostring(res))
-                else
-                    pcall(step)
-                end
-            end
-            return r1, r2, r3
-        end
-        step()
-        return true
-        `;
-
-        await evalLua(lua);
-        let st = null;
-        for (let i = 0; i < 250; i++) {
-            await sleep(40);
-            st = await evalLua(`
-                local st = _G.__SET_RUNES
-                if st and not st.done and st.inflight and (os.clock() - st.ts) > 1.2 then
-                    st.retries = (st.retries or 0) + 1
-                    if st.retries > 4 then
-                        st.done = true; st.ok = false; st.err = "Server did not reply to " .. tostring(st.inflight)
-                    else
-                        st.inflight = nil
-                        if _G.__SET_RUNES_STEP then pcall(_G.__SET_RUNES_STEP) end
-                    end
-                end
-                return st
-            `);
-            if (st && st.done) break;
+        await new Promise((resolve, reject) => {
+            const timer = setTimeout(() => reject(new Error('CDP connection timed out')), 5000);
+            ws.addEventListener('open', () => { clearTimeout(timer); resolve(); }, { once: true });
+            ws.addEventListener('error', () => { clearTimeout(timer); reject(new Error('CDP connection failed')); }, { once: true });
+        });
+        const evaluate = expression => new Promise((resolve, reject) => {
+            const id = ++sequence;
+            const timer = setTimeout(() => {
+                pending.delete(id); reject(new Error('CDP evaluation timed out; the game operation was not retried'));
+            }, 20000);
+            pending.set(id, { resolve, reject, timer });
+            try { ws.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: {
+                expression, returnByValue: true, awaitPromise: true,
+            } })); } catch (error) { clearTimeout(timer); pending.delete(id); reject(error); }
+        });
+        const timeout = Number(process.env.PVP_READY_TIMEOUT_MS || 60000);
+        const deadline = Date.now() + (Number.isFinite(timeout) && timeout >= 0 ? timeout : 60000);
+        while (true) {
+            const state = await evaluate(`(() => { const a = window.__MWA_APP; return a ? { ready: typeof a.ready === 'function' && a.ready(), backend: a.backend, commands: typeof a.runCmd === 'function' } : null; })()`);
+            if (state && state.backend !== 'creator-3.8.8') throw new Error('This tool requires the Creator 3.8.8 test-server helper; the Lua bridge is not supported');
+            if (state?.ready && state.commands) {
+                const login = await evaluate(`window.__MWA_APP.runCmd('login_state', {})`);
+                if (login?.scene === 'world' && login.user_login === true) break;
+            }
+            if (Date.now() >= deadline) throw new Error('Creator helper is not ready or logged into the game world; reconnect and wait for the world to load');
+            await sleep(200);
         }
-        await evalLua(`if _G.__ANTIGRA_ORIG_DISPATCH then require("util.network").event_listener.Dispatch = _G.__ANTIGRA_ORIG_DISPATCH end; if _G.__ANTIGRA_ORIG_QUERY_RUNE_LOADOUTS then require("logic.rune").QueryRuneLoadouts = _G.__ANTIGRA_ORIG_QUERY_RUNE_LOADOUTS end; return true`);
+        return { evaluate, close, run: async (operation, payload = {}) => {
+            const result = await evaluate(`window.__MWA_APP.runCmd(${JSON.stringify(operation)}, ${JSON.stringify(payload)})`);
+            if (result == null) throw new Error(`Creator command returned no result: ${operation}`);
+            return result;
+        } };
+    } catch (error) { close(); throw error; }
+}
 
-        const eq = await evalLua(`
-            local rl = require "logic.rune"
-            local cm = require "logic.config_manager"
-            local out = {}
-            for pos = 1, 5 do
-                local r = (rl:GetRuneEquipmentList() or {})[pos]
-                if r then
-                    local cfg = cm.rune_config and cm.rune_config[r.template_id]
-                    out[pos] = { pos = pos, tid = r.template_id, lv = r.level, name = cfg and cfg.name or tostring(r.template_id) }
-                end
-            end
-            return out
-        `);
-        if (!st || !st.ok) throw new Error(st?.err || 'Timeout switching runes');
-        const sec = ((Date.now() - t0) / 1000).toFixed(2);
-        for (const l of Object.values(st.logs || {})) console.log('  ' + l);
-        const list = Object.values(eq || {}).map(r => `${r.name}(${r.tid})@Lv${r.lv}`).join(', ');
-        console.log(`RUNES UPDATED in ${sec}s (exchanges=${st.exchanges}, equips=${st.equips}): [${list}]`);
-        return { sec: Number(sec), eq };
+export async function runCreatorJob(bridge, prefix, payload, options = {}) {
+    const stop = options.stop || `${prefix}_cleanup`;
+    const capabilities = await bridge.run('pvp_snapshot', {});
+    if (capabilities.capabilities?.job_request_id !== true)
+        throw new Error('Creator bridge does not support request_id-bound jobs; no operation was started');
+    const requestId = randomUUID();
+    const request = { ...payload, request_id: requestId };
+    let shouldStop = false, acknowledged = false, uncertainError;
+    try {
+        // A lost CDP acknowledgement does not prove the backend rejected the start.
+        shouldStop = true;
+        const accepted = await bridge.run(`${prefix}_start`, request);
+        if (accepted?.ok === false) {
+            shouldStop = false; // An explicit rejection must not cancel another caller's active job.
+            throw new Error(accepted.err || `${prefix} did not start`);
+        }
+        if (accepted?.ok !== true) throw new Error(`${prefix} returned no valid start acknowledgement`);
+        if (accepted.request_id !== requestId) throw new Error(`${prefix} start acknowledgement has a different request_id`);
+        acknowledged = true;
+        const deadline = Date.now() + (options.timeoutMs || 960000);
+        while (Date.now() < deadline) {
+            const status = await bridge.run(`${prefix}_status`, { request_id: requestId });
+            if (!status || typeof status.done !== 'boolean') throw new Error(`${prefix} returned an invalid status`);
+            if (status.request_id !== requestId || status.matched === false)
+                throw new Error(`${prefix} status request_id mismatch; another caller's job was not observed`);
+            if (status.in_flight !== 0 && status.in_flight !== 1)
+                throw new Error('SAFETY VIOLATION: status in_flight must be the integer 0 or 1');
+            if (options.onStatus) options.onStatus(status);
+            if (status.done) {
+                if (!status.ok) throw new Error(status.err || `${prefix} failed`);
+                return status;
+            }
+            await sleep(options.pollMs || 100);
+        }
+        throw new Error(`${prefix} timed out; stop requested without resending any game RPC`);
+    } catch (error) {
+        if (shouldStop && !acknowledged) {
+            uncertainError = new Error(`${prefix} start outcome is uncertain: ${error.message || error}; do not restart automatically`);
+            uncertainError.code = 'PVP_START_UNCERTAIN';
+            throw uncertainError;
+        }
+        throw error;
     } finally {
-        ws.close();
+        // A stop only cancels future steps; the backend retains ownership until the current reply settles.
+        if (shouldStop) {
+            try {
+                const stopped = await bridge.run(stop, { request_id: requestId });
+                if (uncertainError) uncertainError.message += stopped?.request_id === requestId && stopped.matched !== false
+                    ? '; one cleanup/stop request was sent for this request_id, but completed side effects remain unknown'
+                    : '; the single cleanup/stop attempt did not match this request_id; no other job was cancelled and the original outcome remains unknown';
+            } catch (error) {
+                if (uncertainError) uncertainError.message += `; the single cleanup/stop attempt also failed: ${error.message || error}`;
+            }
+        }
     }
 }
 
-if (import.meta.url === `file:///${process.argv[1].replace(/\\/g, '/')}` || process.argv[1]?.endsWith('set_runes.mjs')) {
+export function equippedRunes(snapshot) {
+    const source = snapshot?.bag?.equipped || snapshot?.eq_runes || snapshot?.runes || [];
+    return Object.values(source).map((r, i) => ({ pos: i + 1,
+        tid: Number(Array.isArray(r) ? r[0] : r.tid ?? r.template_id ?? r.id),
+        lv: Number(Array.isArray(r) ? r[1] : r.lv ?? r.level),
+        ...(r.name ? { name: r.name } : {}),
+    }));
+}
+
+export function validateRuneLoadout(runes, targets, minLevel = 20) {
+    if (!Array.isArray(targets) || targets.length !== 5 || targets.some(tid => !Number.isSafeInteger(tid) || tid <= 0) ||
+        !Array.isArray(runes) || runes.length !== 5 || runes.some((r, i) =>
+            !r || !Number.isSafeInteger(r.tid) || r.tid !== targets[i] ||
+            !Number.isSafeInteger(r.lv) || r.lv < minLevel))
+        throw new Error('Five-rune verification failed: expected five matching templates with valid integer levels');
+    return runes;
+}
+
+export async function setRunesLive(spec) {
+    const target = Array.isArray(spec) ? spec.map(Number) : parseRuneSpec(spec);
+    if (target.length !== 5 || target.some(n => !Number.isSafeInteger(n) || n <= 0))
+        throw new Error(`Need exactly 5 valid runes: ${JSON.stringify(target)}`);
+    const start = Date.now(), bridge = await openCreatorBridge();
+    try {
+        const status = await runCreatorJob(bridge, 'pvp_runes', {
+            runes: target, is_selected_auto_compose: false, allow_draw: false, allow_upgrade: false,
+        }, { timeoutMs: 120000, pollMs: 40 });
+        const snapshot = await bridge.run('pvp_snapshot', { include_bag: true });
+        assertSnapshotComplete(snapshot, 'Final rune snapshot');
+        const eq = equippedRunes(snapshot);
+        validateRuneLoadout(eq, target);
+        const sec = Number(((Date.now() - start) / 1000).toFixed(2));
+        for (const line of Object.values(status.logs || {})) console.log('  ' + line);
+        const metrics = status.result || {};
+        console.log(`RUNES UPDATED in ${sec}s (exchanges=${metrics.exchanges ?? '?'}, equips=${metrics.equips ?? '?'}): [${eq.map(r => `${r.name || r.tid}(${r.tid})@Lv${r.lv}`).join(', ')}]`);
+        return { sec, eq };
+    } finally { bridge.close(); }
+}
+
+if (isMain(import.meta.url)) {
     const spec = process.argv.slice(2).join(' ');
-    if (!spec) {
-        console.error('Usage: node set_runes.mjs <5x防衰 | 3x王衰+2x闪王 | 59,59,59,59,59>');
-        process.exit(2);
-    }
-    setRunesLive(spec).catch(e => { console.error(e.message || e); process.exitCode = 1; });
+    if (!spec) { console.error('Usage: node set_runes.mjs <5x防衰 | 3x王衰+2x闪王 | 59,59,59,59,59>'); process.exitCode = 2; }
+    else setRunesLive(spec).catch(error => { console.error(error.message || error); process.exitCode = 1; });
 }

@@ -15,10 +15,11 @@ sys.path.insert(0, str(HERE))
 
 from engine import SimulatorEngine
 from export_card import render_team_png_bytes
+from sim import load_presets
 
 ENGINE = SimulatorEngine()
 ENGINE_LOCK = threading.Lock()
-PRESETS = json.loads((HERE / 'presets.json').read_text(encoding='utf8'))
+PRESETS = load_presets()
 CATALOG = ENGINE.get_catalog()
 
 

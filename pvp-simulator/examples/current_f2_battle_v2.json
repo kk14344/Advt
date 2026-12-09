@@ -1,0 +1,279 @@
+{
+  "name": "当前 F2 · Battle V2 回复天赋（2026-12-04 快照）",
+  "weapon": 9,
+  "weapon_id": 9,
+  "runes": [
+    [
+      68,
+      20
+    ],
+    [
+      60,
+      20
+    ],
+    [
+      68,
+      20
+    ],
+    [
+      68,
+      20
+    ],
+    [
+      60,
+      20
+    ]
+  ],
+  "slots": [
+    {
+      "id": 22000004,
+      "name": "金身泰坦",
+      "wash": "dodge",
+      "contract": 2
+    },
+    {
+      "id": 99100001,
+      "name": "主角",
+      "wash": "",
+      "contract": 0
+    },
+    {
+      "id": 88000004,
+      "name": "时崎狂三",
+      "wash": "dodge",
+      "contract": 2
+    },
+    {
+      "id": 88000014,
+      "name": "鬼妹妹",
+      "wash": "dodge",
+      "contract": 2
+    },
+    {
+      "id": 19000086,
+      "name": "织女",
+      "wash": "dodge",
+      "contract": 2
+    },
+    {
+      "id": 19000086,
+      "name": "织女",
+      "wash": "dodge",
+      "contract": 2
+    },
+    {
+      "id": 19000110,
+      "name": "龙牧",
+      "wash": "dodge",
+      "contract": 0
+    },
+    {
+      "id": 19000110,
+      "name": "龙牧",
+      "wash": "dodge",
+      "contract": 0
+    },
+    {
+      "id": 19000110,
+      "name": "龙牧",
+      "wash": "dodge",
+      "contract": 0
+    },
+    {
+      "id": 19000110,
+      "name": "龙牧",
+      "wash": "dodge",
+      "contract": 2
+    },
+    {
+      "id": 19000245,
+      "name": "空之女王",
+      "wash": "dodge",
+      "contract": 2
+    },
+    {
+      "id": 19000245,
+      "name": "空之女王",
+      "wash": "dodge",
+      "contract": 2
+    },
+    {
+      "id": 88000031,
+      "name": "黑羽川",
+      "wash": "dodge",
+      "contract": 2
+    },
+    {
+      "id": 19000216,
+      "name": "希娜",
+      "wash": "dodge",
+      "contract": 2
+    },
+    {
+      "id": 19000225,
+      "name": "络新妇",
+      "wash": "dodge",
+      "contract": 2
+    },
+    {
+      "id": 19000225,
+      "name": "络新妇",
+      "wash": "dodge",
+      "contract": 2
+    },
+    {
+      "id": 88000020,
+      "name": "小天使",
+      "wash": "dodge",
+      "contract": 2
+    },
+    {
+      "id": 19000272,
+      "name": "防火女",
+      "wash": "dodge",
+      "contract": 2
+    },
+    {
+      "id": 19000261,
+      "name": "六只耳",
+      "wash": "dodge",
+      "contract": 2
+    },
+    {
+      "id": 19000200,
+      "name": "真范海辛",
+      "wash": "dodge",
+      "contract": 2
+    },
+    {
+      "id": 19000201,
+      "name": "德拉库拉",
+      "wash": "dodge",
+      "contract": 2
+    },
+    {
+      "id": 19000202,
+      "name": "狼人",
+      "wash": "dodge",
+      "contract": 2
+    },
+    {
+      "id": 19000220,
+      "name": "星灵魔导士",
+      "wash": "dodge",
+      "contract": 2
+    },
+    {
+      "id": 19000263,
+      "name": "化野同学",
+      "wash": "dodge",
+      "contract": 2
+    },
+    {
+      "id": 19000254,
+      "name": "芽衣子",
+      "wash": "dodge",
+      "contract": 2
+    },
+    {
+      "id": 19000285,
+      "name": "小清光",
+      "wash": "dodge",
+      "contract": 2
+    },
+    {
+      "id": 22000002,
+      "name": "贝尔菲高尔",
+      "wash": "dodge",
+      "contract": 2
+    },
+    {
+      "id": 88000017,
+      "name": "宿大爷",
+      "wash": "dodge",
+      "contract": 2
+    },
+    {
+      "id": 88000028,
+      "name": "冷冷的冰鱼",
+      "wash": "dodge",
+      "contract": 2
+    },
+    {
+      "id": 88000032,
+      "name": "荡漾",
+      "wash": "dodge",
+      "contract": 2
+    }
+  ],
+  "stats_override": {
+    "speed": 64,
+    "defense": 255,
+    "dodge": 895,
+    "authority": 380,
+    "max_bp": 34217071
+  },
+  "title_bonus": {
+    "speed": 5,
+    "defense": 5,
+    "dodge": 5,
+    "authority": 5,
+    "bp": 8960
+  },
+  "cultivation": [
+    [
+      0,
+      0
+    ],
+    [
+      0,
+      0
+    ],
+    [
+      0,
+      0
+    ],
+    [
+      0,
+      0
+    ],
+    [
+      0,
+      0
+    ],
+    [
+      0,
+      0
+    ]
+  ],
+  "battle_v2_talents": {
+    "rulesVersion": "creator-battle-v2-talents-1",
+    "pool": {
+      "crit": 0,
+      "guard": 0,
+      "heal": 29,
+      "universal": 1,
+      "total": 30
+    },
+    "ranks": {
+      "agile_footwork": 4,
+      "blood_ward": 1,
+      "desperate_safeguard": 3,
+      "healing_mastery": 5,
+      "narrow_escape": 1,
+      "overflow_guard": 2,
+      "purifying_spring": 2,
+      "second_wind": 1,
+      "spring_rebirth": 4,
+      "undying_spring": 1,
+      "vital_guard": 3
+    }
+  },
+  "snapshot_note": "只读保存的 F2 模拟用例；非实机战绩。沿用旧版获取上限校验，织女重复上阵警告保留。",
+  "snapshot_source": {
+    "formation_id": 2,
+    "captured_date": "2026-12-04",
+    "memberRevision": 60,
+    "buildRevision": 115
+  }
+}

@@ -1,0 +1,1436 @@
+{
+  "rulesVersion": "creator-battle-v2-talents-1",
+  "pointLimit": 30,
+  "talents": [
+    {
+      "id": "shield_edge",
+      "name": "破盾锋芒",
+      "schools": [
+        "crit"
+      ],
+      "branch": "crit",
+      "stage": "t1",
+      "tier": "entry",
+      "unlockPoints": 0,
+      "cost": 1,
+      "maxRank": 3,
+      "description": "暴击类技能对护盾造成的伤害提高 12% / 18% / 25%。",
+      "values": {
+        "value": [
+          12,
+          18,
+          25
+        ]
+      }
+    },
+    {
+      "id": "gale_initiative",
+      "name": "疾风先机",
+      "schools": [
+        "crit"
+      ],
+      "branch": "crit",
+      "stage": "t1",
+      "tier": "entry",
+      "unlockPoints": 0,
+      "cost": 1,
+      "maxRank": 2,
+      "description": "己方先手时，首回合暴击无视敌方 15% / 35% 减伤状态。",
+      "values": {
+        "value": [
+          15,
+          35
+        ],
+        "globalTurn": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "armor_shatter",
+      "name": "碎甲真伤",
+      "schools": [
+        "crit"
+      ],
+      "branch": "crit",
+      "stage": "t2",
+      "tier": "step",
+      "unlockPoints": 3,
+      "cost": 1,
+      "maxRank": 4,
+      "description": "暴击命中防御 > 500 的敌人时，本次伤害的 3% / 5% / 10% / 15% 转为纯粹伤害。",
+      "values": {
+        "value": [
+          3,
+          5,
+          10,
+          15
+        ],
+        "defenseThreshold": [
+          500,
+          500,
+          500,
+          500
+        ]
+      }
+    },
+    {
+      "id": "wounding_edge",
+      "name": "断生锋刃",
+      "schools": [
+        "crit"
+      ],
+      "branch": "crit",
+      "stage": "t2",
+      "tier": "step",
+      "unlockPoints": 3,
+      "cost": 1,
+      "maxRank": 3,
+      "description": "暴击命中战力 > 100% 的敌人时，附加 1 回合 20% / 35% / 50% 重伤（每场最多 2 次）。",
+      "values": {
+        "value": [
+          20,
+          35,
+          50
+        ],
+        "hpThreshold": [
+          100,
+          100,
+          100
+        ],
+        "duration": [
+          1,
+          1,
+          1
+        ],
+        "limit": [
+          2,
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "id": "desperate_survival",
+      "name": "绝处求生",
+      "schools": [
+        "crit"
+      ],
+      "branch": "crit",
+      "stage": "t3",
+      "tier": "step",
+      "unlockPoints": 8,
+      "cost": 1,
+      "maxRank": 4,
+      "description": "受到单次超总战力 100% 伤害时，本次伤害降低 15% / 25% / 55% / 85%。（只触发一次）",
+      "values": {
+        "value": [
+          15,
+          25,
+          55,
+          85
+        ],
+        "damageThreshold": [
+          100,
+          100,
+          100,
+          100
+        ],
+        "limit": [
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "finishing_blow",
+      "name": "残局斩杀",
+      "schools": [
+        "crit"
+      ],
+      "branch": "crit",
+      "stage": "t3",
+      "tier": "step",
+      "unlockPoints": 8,
+      "cost": 1,
+      "maxRank": 4,
+      "description": "敌方当前战力低于总战力的 40% 时，暴击伤害提高 8% / 15% / 24% / 35%。",
+      "values": {
+        "value": [
+          8,
+          15,
+          24,
+          35
+        ],
+        "hpThreshold": [
+          40,
+          40,
+          40,
+          40
+        ]
+      }
+    },
+    {
+      "id": "shield_shockwave",
+      "name": "裂盾余波",
+      "schools": [
+        "crit"
+      ],
+      "branch": "crit",
+      "stage": "minor",
+      "tier": "minor",
+      "unlockPoints": 10,
+      "cost": 1,
+      "maxRank": 2,
+      "description": "暴击击破护盾时，溢出到战力的伤害提高 5% / 10%。",
+      "values": {
+        "value": [
+          5,
+          10
+        ]
+      }
+    },
+    {
+      "id": "press_advantage",
+      "name": "乘势追打",
+      "schools": [
+        "crit"
+      ],
+      "branch": "crit",
+      "stage": "minor",
+      "tier": "minor",
+      "unlockPoints": 10,
+      "cost": 1,
+      "maxRank": 2,
+      "description": "首回合暴击后，下回合暴击发动率 +2% / +4%（每场 1 次）。",
+      "values": {
+        "value": [
+          2,
+          4
+        ],
+        "globalTurn": [
+          1,
+          1
+        ],
+        "limit": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "precision_calibration",
+      "name": "精准校准",
+      "schools": [
+        "crit"
+      ],
+      "branch": "crit",
+      "stage": "minor",
+      "tier": "minor",
+      "unlockPoints": 10,
+      "cost": 1,
+      "maxRank": 2,
+      "description": "上回合未触发暴击时，下次暴击伤害 +6% / +12%（可叠 2 层，暴击后清空）。",
+      "values": {
+        "value": [
+          6,
+          12
+        ],
+        "layers": [
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "id": "last_stand",
+      "name": "死志蓄锋",
+      "schools": [
+        "crit"
+      ],
+      "branch": "crit",
+      "stage": "minor",
+      "tier": "minor",
+      "unlockPoints": 10,
+      "cost": 1,
+      "maxRank": 2,
+      "description": "当前战力低于总战力 40% 时，暴击伤害提高 8% / 16%。",
+      "values": {
+        "value": [
+          8,
+          16
+        ],
+        "hpThreshold": [
+          40,
+          40
+        ]
+      }
+    },
+    {
+      "id": "crisis_cleanse",
+      "name": "危局解控",
+      "schools": [
+        "crit"
+      ],
+      "branch": "crit",
+      "stage": "minor",
+      "tier": "minor",
+      "unlockPoints": 10,
+      "cost": 1,
+      "maxRank": 1,
+      "description": "受单次超总战力 50% 伤害时，清除自身全部正负面状态（每场 1 次，含护盾、虚弱与封印）。",
+      "values": {
+        "value": [
+          50
+        ],
+        "limit": [
+          1
+        ]
+      }
+    },
+    {
+      "id": "barrier_breach",
+      "name": "破界狂袭",
+      "schools": [
+        "crit"
+      ],
+      "branch": "crit",
+      "stage": "t4",
+      "tier": "step",
+      "unlockPoints": 16,
+      "cost": 1,
+      "maxRank": 4,
+      "description": "己方前 2 次暴击无视敌方 20% / 30% / 40% / 60% 护盾，直接扣除当前战力。",
+      "values": {
+        "value": [
+          20,
+          30,
+          40,
+          60
+        ],
+        "limit": [
+          2,
+          2,
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "id": "counterpoise",
+      "name": "逆风蓄锐",
+      "schools": [
+        "crit"
+      ],
+      "branch": "crit",
+      "stage": "t4",
+      "tier": "step",
+      "unlockPoints": 16,
+      "cost": 1,
+      "maxRank": 4,
+      "description": "受击存活后，下次暴击伤害提高 15% / 20% / 25% / 35%（每场最多 2 次）。",
+      "values": {
+        "value": [
+          15,
+          20,
+          25,
+          35
+        ],
+        "limit": [
+          2,
+          2,
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "id": "star_shatter",
+      "name": "碎星绝杀",
+      "schools": [
+        "crit"
+      ],
+      "branch": "crit",
+      "stage": "t5",
+      "tier": "capstone",
+      "unlockPoints": 21,
+      "cost": 4,
+      "maxRank": 1,
+      "description": "前 2 次暴击完全无视护盾，且命中后使敌方下次攻击造成的伤害降低 35%。",
+      "values": {
+        "value": [
+          100
+        ],
+        "attackReduction": [
+          35
+        ],
+        "limit": [
+          2
+        ]
+      }
+    },
+    {
+      "id": "fate_blades",
+      "name": "逆命双刃",
+      "schools": [
+        "crit"
+      ],
+      "branch": "crit",
+      "stage": "t5",
+      "tier": "capstone",
+      "unlockPoints": 21,
+      "cost": 4,
+      "maxRank": 1,
+      "description": "获得 1 次「抵御致死」（锁 1 血）；触发后清空负面状态，下次暴击 40% 伤害转为纯粹伤害，造成伤害的150%转化为护盾。",
+      "values": {
+        "value": [
+          40
+        ],
+        "charges": [
+          1
+        ],
+        "retainHp": [
+          1
+        ],
+        "shield": [
+          150
+        ]
+      }
+    },
+    {
+      "id": "critical_mastery",
+      "name": "暴击精通",
+      "schools": [
+        "crit"
+      ],
+      "branch": "crit",
+      "stage": "t6",
+      "tier": "mastery",
+      "unlockPoints": 25,
+      "cost": 1,
+      "maxRank": 5,
+      "description": "本系投入 25 点解锁。\n【精通进阶】暴击最终伤害独立提高 +6%（满级 30% 独立乘区）。\n【30点解锁】本系暴击增伤与真伤转化效果额外放大 15%；首次暴击无视敌方 25% 最终防御。首次暴击命中后，追加 1 次 35% 威力、无视防御的纯粹伤害。",
+      "values": {
+        "value": [
+          6,
+          12,
+          18,
+          24,
+          30
+        ],
+        "amplification": [
+          0,
+          0,
+          0,
+          0,
+          15
+        ],
+        "ignoreDefense": [
+          0,
+          0,
+          0,
+          0,
+          25
+        ],
+        "followUp": [
+          0,
+          0,
+          0,
+          0,
+          35
+        ]
+      }
+    },
+    {
+      "id": "iron_curtain",
+      "name": "铁幕初阵",
+      "schools": [
+        "guard"
+      ],
+      "branch": "guard",
+      "stage": "t1",
+      "tier": "entry",
+      "unlockPoints": 0,
+      "cost": 1,
+      "maxRank": 3,
+      "description": "开局获得相当于己方总战力 18% / 25% / 35% 的护盾（可抵挡流血与中毒）。",
+      "values": {
+        "value": [
+          18,
+          25,
+          35
+        ]
+      }
+    },
+    {
+      "id": "royal_resistance",
+      "name": "抗衡王威",
+      "schools": [
+        "guard"
+      ],
+      "branch": "guard",
+      "stage": "t1",
+      "tier": "entry",
+      "unlockPoints": 0,
+      "cost": 1,
+      "maxRank": 2,
+      "description": "敌方王者高于己方时，敌方王者系数提供的额外增伤降低 10% / 20%。",
+      "values": {
+        "value": [
+          10,
+          20
+        ]
+      }
+    },
+    {
+      "id": "defense_floor",
+      "name": "固守底线",
+      "schools": [
+        "guard"
+      ],
+      "branch": "guard",
+      "stage": "t2",
+      "tier": "step",
+      "unlockPoints": 3,
+      "cost": 1,
+      "maxRank": 3,
+      "description": "敌方减防效果（含 -500 防符文与技能）最多使己方防御降至初始防御的 35% / 45% / 55%。",
+      "values": {
+        "value": [
+          35,
+          45,
+          55
+        ]
+      }
+    },
+    {
+      "id": "blood_verdict",
+      "name": "噬血裁决",
+      "schools": [
+        "guard"
+      ],
+      "branch": "guard",
+      "stage": "t2",
+      "tier": "step",
+      "unlockPoints": 3,
+      "cost": 1,
+      "maxRank": 3,
+      "description": "敌方战力 > 100% 时，纯粹攻击附加敌方当前战力12% / 16% / 22% 的额外纯粹伤害。",
+      "values": {
+        "value": [
+          12,
+          16,
+          22
+        ],
+        "hpThreshold": [
+          100,
+          100,
+          100
+        ]
+      }
+    },
+    {
+      "id": "sacred_damage_cap",
+      "name": "圣盾限伤",
+      "schools": [
+        "guard"
+      ],
+      "branch": "guard",
+      "stage": "t3",
+      "tier": "step",
+      "unlockPoints": 8,
+      "cost": 1,
+      "maxRank": 4,
+      "description": "前 3 回合单次受击最多损失总战力的 75% / 65% / 55% / 45%（每场最多 2 次）。",
+      "values": {
+        "value": [
+          75,
+          65,
+          55,
+          45
+        ],
+        "lastTurn": [
+          3,
+          3,
+          3,
+          3
+        ],
+        "limit": [
+          2,
+          2,
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "id": "royal_wound",
+      "name": "王威禁疗",
+      "schools": [
+        "guard"
+      ],
+      "branch": "guard",
+      "stage": "t3",
+      "tier": "step",
+      "unlockPoints": 8,
+      "cost": 1,
+      "maxRank": 4,
+      "description": "纯粹攻击命中后，对敌方施加 2回合 5% / 15% / 25% / 35% 重伤效果。",
+      "values": {
+        "value": [
+          5,
+          15,
+          25,
+          35
+        ],
+        "duration": [
+          2,
+          2,
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "id": "shield_reinforcement",
+      "name": "盾甲加固",
+      "schools": [
+        "guard"
+      ],
+      "branch": "guard",
+      "stage": "minor",
+      "tier": "minor",
+      "unlockPoints": 10,
+      "cost": 1,
+      "maxRank": 2,
+      "description": "护盾抵扣暴击伤害时，本次伤害额外减少 8% / 16%。",
+      "values": {
+        "value": [
+          8,
+          16
+        ]
+      }
+    },
+    {
+      "id": "shield_remnant",
+      "name": "余盾护主",
+      "schools": [
+        "guard"
+      ],
+      "branch": "guard",
+      "stage": "minor",
+      "tier": "minor",
+      "unlockPoints": 10,
+      "cost": 1,
+      "maxRank": 1,
+      "description": "护盾被击破当次攻击，溢出伤害降低 20%（每场 1 次）。",
+      "values": {
+        "value": [
+          20
+        ],
+        "limit": [
+          1
+        ]
+      }
+    },
+    {
+      "id": "resilient_cloak",
+      "name": "韧性披风",
+      "schools": [
+        "guard"
+      ],
+      "branch": "guard",
+      "stage": "minor",
+      "tier": "minor",
+      "unlockPoints": 10,
+      "cost": 1,
+      "maxRank": 2,
+      "description": "受到的流血与中毒伤害降低 20% / 40%（防止异常状态提前蹭碎护盾）。",
+      "values": {
+        "value": [
+          20,
+          40
+        ]
+      }
+    },
+    {
+      "id": "gather_might",
+      "name": "蓄威待发",
+      "schools": [
+        "guard"
+      ],
+      "branch": "guard",
+      "stage": "minor",
+      "tier": "minor",
+      "unlockPoints": 10,
+      "cost": 1,
+      "maxRank": 2,
+      "description": "前 3 回合每存活 1 个己方回合，第 4 回合起首次纯粹伤害 +6% / +12%（叠 3 层）。",
+      "values": {
+        "value": [
+          6,
+          12
+        ],
+        "layers": [
+          3,
+          3
+        ],
+        "releaseTurn": [
+          4,
+          4
+        ],
+        "limit": [
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "wound_pressure",
+      "name": "破回压制",
+      "schools": [
+        "guard"
+      ],
+      "branch": "guard",
+      "stage": "minor",
+      "tier": "minor",
+      "unlockPoints": 10,
+      "cost": 1,
+      "maxRank": 2,
+      "description": "攻击处于重伤状态的敌人时，己方纯粹伤害提高 8% / 15%。",
+      "values": {
+        "value": [
+          8,
+          15
+        ]
+      }
+    },
+    {
+      "id": "mirror_shield",
+      "name": "镜盾反震",
+      "schools": [
+        "guard"
+      ],
+      "branch": "guard",
+      "stage": "t4",
+      "tier": "step",
+      "unlockPoints": 16,
+      "cost": 1,
+      "maxRank": 4,
+      "description": "己方护盾被击破时，反弹等同于被击破护盾值 30% / 55% / 80% / 110% 的纯粹伤害（每场 1 次）。",
+      "values": {
+        "value": [
+          30,
+          55,
+          80,
+          110
+        ],
+        "limit": [
+          1,
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "steadfast",
+      "name": "临阵不屈",
+      "schools": [
+        "guard"
+      ],
+      "branch": "guard",
+      "stage": "t4",
+      "tier": "step",
+      "unlockPoints": 16,
+      "cost": 1,
+      "maxRank": 4,
+      "description": "受控后下回合受击减伤 15% / 25% / 35% / 45%；4 级时首次受到封印或虚弱持续回合 -1。",
+      "values": {
+        "value": [
+          15,
+          25,
+          35,
+          45
+        ],
+        "shorten": [
+          0,
+          0,
+          0,
+          1
+        ]
+      }
+    },
+    {
+      "id": "royal_domain",
+      "name": "王之领域",
+      "schools": [
+        "guard"
+      ],
+      "branch": "guard",
+      "stage": "t5",
+      "tier": "capstone",
+      "unlockPoints": 21,
+      "cost": 4,
+      "maxRank": 1,
+      "description": "开局护盾额外增加总战力的 35%；护盾存在期间免疫首次受到的封印与虚弱，受暴击伤害降低 55%。",
+      "values": {
+        "value": [
+          35
+        ],
+        "critReduction": [
+          55
+        ],
+        "limit": [
+          1
+        ]
+      }
+    },
+    {
+      "id": "final_sovereignty",
+      "name": "终焉皇权",
+      "schools": [
+        "guard"
+      ],
+      "branch": "guard",
+      "stage": "t5",
+      "tier": "capstone",
+      "unlockPoints": 21,
+      "cost": 4,
+      "maxRank": 1,
+      "description": "第 7 回合起纯粹攻击无视50%护盾，且每次命中使敌方受到的最终伤害永久提高 8%（最多 4 层）。",
+      "values": {
+        "value": [
+          50
+        ],
+        "firstTurn": [
+          7
+        ],
+        "vulnerability": [
+          8
+        ],
+        "layers": [
+          4
+        ]
+      }
+    },
+    {
+      "id": "guard_mastery",
+      "name": "防王精通",
+      "schools": [
+        "guard"
+      ],
+      "branch": "guard",
+      "stage": "t6",
+      "tier": "mastery",
+      "unlockPoints": 25,
+      "cost": 1,
+      "maxRank": 5,
+      "description": "本系投入 25 点解锁。\n【精通进阶】受到直接伤害降低 5%，纯粹最终伤害 +6%（满 5 点合计 25% 减伤 + 30% 纯粹增伤）。\n【30点解锁】防减底线额外增加 10 个百分点，开局护盾提高 30%；敌方触发恢复时己方获总战力 40% 护盾（最多 2 次）。己方王者高于敌方时，纯粹攻击在原王者系数基础上额外 ×1.25；低于敌方时保底享受 1.1 倍王者系数。同王时维持 1.0 倍。",
+      "values": {
+        "value": [
+          6,
+          12,
+          18,
+          24,
+          30
+        ],
+        "reduction": [
+          5,
+          10,
+          15,
+          20,
+          25
+        ],
+        "floorBonus": [
+          0,
+          0,
+          0,
+          0,
+          10
+        ],
+        "openingShield": [
+          0,
+          0,
+          0,
+          0,
+          30
+        ],
+        "healShield": [
+          0,
+          0,
+          0,
+          0,
+          40
+        ],
+        "limit": [
+          0,
+          0,
+          0,
+          0,
+          2
+        ],
+        "higherKing": [
+          0,
+          0,
+          0,
+          0,
+          1.25
+        ],
+        "lowerKing": [
+          0,
+          0,
+          0,
+          0,
+          1.1
+        ]
+      }
+    },
+    {
+      "id": "vital_guard",
+      "name": "生机护体",
+      "schools": [
+        "heal"
+      ],
+      "branch": "heal",
+      "stage": "t1",
+      "tier": "entry",
+      "unlockPoints": 0,
+      "cost": 1,
+      "maxRank": 3,
+      "description": "首回合受到暴击伤害降低 15% / 25% / 40%。",
+      "values": {
+        "value": [
+          15,
+          25,
+          40
+        ],
+        "globalTurn": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "purifying_spring",
+      "name": "净愈之泉",
+      "schools": [
+        "heal"
+      ],
+      "branch": "heal",
+      "stage": "t1",
+      "tier": "entry",
+      "unlockPoints": 0,
+      "cost": 1,
+      "maxRank": 2,
+      "description": "处于重伤状态时，重伤对回复量的削减比例降低 15% / 30%。",
+      "values": {
+        "value": [
+          15,
+          30
+        ]
+      }
+    },
+    {
+      "id": "overflow_guard",
+      "name": "盈血护持",
+      "schools": [
+        "heal"
+      ],
+      "branch": "heal",
+      "stage": "t2",
+      "tier": "step",
+      "unlockPoints": 3,
+      "cost": 1,
+      "maxRank": 3,
+      "description": "恢复使当前战力超过 100% 时，获得总战力 10% / 15% / 20% 的护盾（每场最多 2 次）。",
+      "values": {
+        "value": [
+          10,
+          15,
+          20
+        ],
+        "hpThreshold": [
+          100,
+          100,
+          100
+        ],
+        "limit": [
+          2,
+          2,
+          2
+        ]
+      }
+    },
+    {
+      "id": "desperate_safeguard",
+      "name": "绝境锁命",
+      "schools": [
+        "heal"
+      ],
+      "branch": "heal",
+      "stage": "t2",
+      "tier": "step",
+      "unlockPoints": 3,
+      "cost": 1,
+      "maxRank": 3,
+      "description": "获得 1 次「抵御致死」（锁 1 血）；触发后下次回复量提高 10% / 25% / 35% 且无视重伤。",
+      "values": {
+        "value": [
+          10,
+          25,
+          35
+        ],
+        "charges": [
+          1,
+          1,
+          1
+        ],
+        "retainHp": [
+          1,
+          1,
+          1
+        ]
+      }
+    },
+    {
+      "id": "life_torrent",
+      "name": "生命洪流",
+      "schools": [
+        "heal"
+      ],
+      "branch": "heal",
+      "stage": "t3",
+      "tier": "step",
+      "unlockPoints": 8,
+      "cost": 1,
+      "maxRank": 4,
+      "description": "当前战力 > 100% 时，基础伤害中的当前战力系数由 10% 提升至 11% / 12% / 13% / 14%。",
+      "values": {
+        "value": [
+          11,
+          12,
+          13,
+          14
+        ],
+        "hpThreshold": [
+          100,
+          100,
+          100,
+          100
+        ]
+      }
+    },
+    {
+      "id": "spring_rebirth",
+      "name": "枯木逢春",
+      "schools": [
+        "heal"
+      ],
+      "branch": "heal",
+      "stage": "t3",
+      "tier": "step",
+      "unlockPoints": 8,
+      "cost": 1,
+      "maxRank": 4,
+      "description": "触发「抵御致死」后立即触发，恢复总战力 10% / 13% / 16% / 20%（无视重伤）；4 级额外清封印。",
+      "values": {
+        "value": [
+          10,
+          13,
+          16,
+          20
+        ],
+        "clearSeal": [
+          0,
+          0,
+          0,
+          1
+        ]
+      }
+    },
+    {
+      "id": "overflow_blessing",
+      "name": "满溢余泽",
+      "schools": [
+        "heal"
+      ],
+      "branch": "heal",
+      "stage": "minor",
+      "tier": "minor",
+      "unlockPoints": 10,
+      "cost": 1,
+      "maxRank": 2,
+      "description": "当前战力 > 100% 时，恢复技能附带攻击伤害提高 10% / 20%。",
+      "values": {
+        "value": [
+          10,
+          20
+        ],
+        "hpThreshold": [
+          100,
+          100
+        ]
+      }
+    },
+    {
+      "id": "blood_ward",
+      "name": "净血护脉",
+      "schools": [
+        "heal"
+      ],
+      "branch": "heal",
+      "stage": "minor",
+      "tier": "minor",
+      "unlockPoints": 10,
+      "cost": 1,
+      "maxRank": 1,
+      "description": "当前战力 > 100% 时，免疫首次流血或中毒伤害（每场 1 次）。",
+      "values": {
+        "value": [
+          1
+        ],
+        "hpThreshold": [
+          100
+        ]
+      }
+    },
+    {
+      "id": "opening_guard",
+      "name": "先手防爆",
+      "schools": [
+        "heal"
+      ],
+      "branch": "heal",
+      "stage": "minor",
+      "tier": "minor",
+      "unlockPoints": 10,
+      "cost": 1,
+      "maxRank": 2,
+      "description": "首次触发恢复类技能前，受到的直接伤害降低 5% / 10%（回合数＜3）。",
+      "values": {
+        "value": [
+          5,
+          10
+        ],
+        "beforeTurn": [
+          3,
+          3
+        ]
+      }
+    },
+    {
+      "id": "second_wind",
+      "name": "回光返照",
+      "schools": [
+        "heal"
+      ],
+      "branch": "heal",
+      "stage": "minor",
+      "tier": "minor",
+      "unlockPoints": 10,
+      "cost": 1,
+      "maxRank": 2,
+      "description": "当前战力低于总战力 30% 时，恢复类技能发动概率临时 +4% / +6%。",
+      "values": {
+        "value": [
+          4,
+          6
+        ],
+        "hpThreshold": [
+          30,
+          30
+        ]
+      }
+    },
+    {
+      "id": "narrow_escape",
+      "name": "劫后余生",
+      "schools": [
+        "heal"
+      ],
+      "branch": "heal",
+      "stage": "minor",
+      "tier": "minor",
+      "unlockPoints": 10,
+      "cost": 1,
+      "maxRank": 1,
+      "description": "触发「抵御致死」当回合，免疫敌方附加的新重伤与封印（每场 1 次）。",
+      "values": {
+        "value": [
+          1
+        ]
+      }
+    },
+    {
+      "id": "spring_riposte",
+      "name": "圣泉反制",
+      "schools": [
+        "heal"
+      ],
+      "branch": "heal",
+      "stage": "t4",
+      "tier": "step",
+      "unlockPoints": 16,
+      "cost": 1,
+      "maxRank": 4,
+      "description": "触发恢复类技能时，若敌方王者高于己方，本次附带攻击的伤害提高 20% / 30% / 40% / 50%。",
+      "values": {
+        "value": [
+          20,
+          30,
+          40,
+          50
+        ]
+      }
+    },
+    {
+      "id": "agile_footwork",
+      "name": "灵动身法",
+      "schools": [
+        "heal"
+      ],
+      "branch": "heal",
+      "stage": "t4",
+      "tier": "step",
+      "unlockPoints": 16,
+      "cost": 1,
+      "maxRank": 4,
+      "description": "受击存活后，闪避提高 35 / 55 / 75 / 100（每场最多 3 次）。",
+      "values": {
+        "value": [
+          35,
+          55,
+          75,
+          100
+        ],
+        "limit": [
+          3,
+          3,
+          3,
+          3
+        ]
+      }
+    },
+    {
+      "id": "eternal_breath",
+      "name": "永恒之息",
+      "schools": [
+        "heal"
+      ],
+      "branch": "heal",
+      "stage": "t5",
+      "tier": "capstone",
+      "unlockPoints": 21,
+      "cost": 4,
+      "maxRank": 1,
+      "description": "当前战力 > 200% 时免疫重伤、流血与中毒，且恢复后当前战力 > 200% 时将本次回复量的 40% 转为护盾（单次上限 60% 总战力）。",
+      "values": {
+        "value": [
+          40
+        ],
+        "hpThreshold": [
+          200
+        ],
+        "shieldCap": [
+          60
+        ]
+      }
+    },
+    {
+      "id": "undying_spring",
+      "name": "不灭圣泉",
+      "schools": [
+        "heal"
+      ],
+      "branch": "heal",
+      "stage": "t5",
+      "tier": "capstone",
+      "unlockPoints": 21,
+      "cost": 4,
+      "maxRank": 1,
+      "description": "追加 1 次「抵御致死」；第 2 次触发时恢复总战力 30%（无视重伤）并获 1 回合 40% 减伤。",
+      "values": {
+        "value": [
+          30
+        ],
+        "charges": [
+          1
+        ],
+        "ordinal": [
+          2
+        ],
+        "reduction": [
+          40
+        ],
+        "duration": [
+          1
+        ]
+      }
+    },
+    {
+      "id": "healing_mastery",
+      "name": "回复精通",
+      "schools": [
+        "heal"
+      ],
+      "branch": "heal",
+      "stage": "t6",
+      "tier": "mastery",
+      "unlockPoints": 25,
+      "cost": 1,
+      "maxRank": 5,
+      "description": "本系投入 25 点解锁。\n【精通进阶】最终回复量 +6%，当前战力大于总战力状态下造成的所有伤害 +5%（满 5 点合计 +30% 回复 + 25% 超血增伤）。\n【30点解锁】己方所受重伤削减上限锁定不超过 35%；当前战力小于等于总战力受击时减伤 30% 。单次恢复量超过总战力 50% 时，敌方闪避减少100。",
+      "values": {
+        "value": [
+          6,
+          12,
+          18,
+          24,
+          30
+        ],
+        "overhealDamage": [
+          5,
+          10,
+          15,
+          20,
+          25
+        ],
+        "injuryCap": [
+          0,
+          0,
+          0,
+          0,
+          35
+        ],
+        "reduction": [
+          0,
+          0,
+          0,
+          0,
+          30
+        ],
+        "healThreshold": [
+          0,
+          0,
+          0,
+          0,
+          50
+        ],
+        "dodgeLoss": [
+          0,
+          0,
+          0,
+          0,
+          100
+        ]
+      }
+    },
+    {
+      "id": "bloodthirsty_edge",
+      "name": "嗜血狂锋",
+      "schools": [
+        "crit",
+        "heal"
+      ],
+      "branch": "hybrid",
+      "stage": "hybrid",
+      "tier": "junction",
+      "unlockPoints": 8,
+      "cost": 6,
+      "hybridCost": {
+        "crit": 3,
+        "heal": 3
+      },
+      "maxRank": 1,
+      "description": "暴击类技能附带 35% 战力吸收（吃闪避倍率且无视重伤）；触发恢复类技能后的下次暴击将 30% 伤害转化为纯粹伤害（每场最多 2 次）。",
+      "summary": "暴击吸收 35% 战力 · 发动回复技能后下次暴击转纯 30%",
+      "values": {
+        "value": [
+          35
+        ],
+        "conversion": [
+          30
+        ],
+        "limit": [
+          2
+        ]
+      }
+    },
+    {
+      "id": "immortal_throne",
+      "name": "不朽王座",
+      "schools": [
+        "guard",
+        "heal"
+      ],
+      "branch": "hybrid",
+      "stage": "hybrid",
+      "tier": "junction",
+      "unlockPoints": 8,
+      "cost": 6,
+      "hybridCost": {
+        "guard": 3,
+        "heal": 3
+      },
+      "maxRank": 1,
+      "description": "每次触发恢复类技能获得总战力 15% 的护盾（每场最多 3 次）；持有护盾期间，受到的暴击伤害与重伤效果降低 20%。",
+      "summary": "回复技能获得 15% 护盾 · 持盾期暴击与重伤减免 20%",
+      "values": {
+        "value": [
+          15
+        ],
+        "critReduction": [
+          20
+        ],
+        "injuryResistance": [
+          20
+        ],
+        "limit": [
+          3
+        ]
+      }
+    },
+    {
+      "id": "mountain_counter",
+      "name": "镇岳反杀",
+      "schools": [
+        "crit",
+        "guard"
+      ],
+      "branch": "hybrid",
+      "stage": "hybrid",
+      "tier": "junction",
+      "unlockPoints": 8,
+      "cost": 6,
+      "hybridCost": {
+        "crit": 3,
+        "guard": 3
+      },
+      "maxRank": 1,
+      "description": "战斗前 2 回合受到的伤害降低 35%；第 3 回合起的首次暴击，附加前 2 回合累计减免伤害 100% 的纯粹伤害（上限为总战力 60%）。",
+      "summary": "前 2 回合减伤 35% · 第 3 回合起首暴追加该天赋减免额",
+      "values": {
+        "value": [
+          35
+        ],
+        "lastTurn": [
+          2
+        ],
+        "returnPercent": [
+          100
+        ],
+        "damageCap": [
+          60
+        ],
+        "limit": [
+          1
+        ]
+      }
+    }
+  ]
+}

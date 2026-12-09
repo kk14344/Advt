@@ -63,7 +63,9 @@ def _sweep_worker_eval(
 
 
 def load_presets() -> dict[str, Any]:
-    return json.loads((HERE / 'presets.json').read_text(encoding='utf8'))
+    presets = json.loads((HERE / 'presets.json').read_text(encoding='utf8'))
+    presets['current_f2_battle_v2'] = json.loads((HERE / 'examples' / 'current_f2_battle_v2.json').read_text(encoding='utf8'))
+    return presets
 
 
 def load_team(ref: str, presets: dict[str, Any]) -> dict[str, Any]:
@@ -78,6 +80,7 @@ def load_team(ref: str, presets: dict[str, Any]) -> dict[str, Any]:
                 'weapon_id': data['roster'].get('weapon_id', data['roster'].get('weapon', 9)),
                 'runes': [r['id'] if isinstance(r, dict) else r for r in data.get('runes', [])],
                 'slots': data['roster']['slots'],
+                **({'battle_v2_talents': data['battle_v2_talents']} if 'battle_v2_talents' in data else {}),
             }
         return data
     raise FileNotFoundError(f'Unknown preset or JSON file: {ref}')
@@ -198,6 +201,11 @@ def cmd_info(args: argparse.Namespace, eng: SimulatorEngine) -> None:
     pe = info['profile_effective']
     print(f"=== {info['name']} [{_format_mode_tag(info['mode'], ov)}] ===")
     print(f"宿命武器: {info['weapon']['name']} ({info['weapon']['id']})")
+    talent = info.get('battle_v2_talents')
+    print('战斗引擎: ' + ('Battle V2（天赋已接入）' if talent is not None else 'Legacy（无天赋）'))
+    if talent is not None:
+        print(f"天赋: {talent['used']}/{talent['pool']['total']} 点 · {talent['rulesVersion']}")
+        print('天赋等级: ' + ', '.join(f'{key}={rank}' for key, rank in talent['ranks'].items() if rank))
     if info['runes']:
         print(f"符文配置: {', '.join(r['name'] + '(' + str(r['id']) + ',Lv' + str(r.get('lv', 20)) + ')' for r in info['runes'])}")
     else:
@@ -238,6 +246,7 @@ def cmd_vs(args: argparse.Namespace, eng: SimulatorEngine) -> None:
     ia = eng.inspect_team(a, mode=args.mode, mode_overrides=ov)
     ib = eng.inspect_team(b, mode=args.mode, mode_overrides=ov)
     print(f"=== {a['name']}  VS  {b['name']}  [{_format_mode_tag(args.mode, ov)}] ===")
+    print(f"战斗引擎: {res.get('battle_engine', 'legacy')}；结果为本地模拟")
     print(f"  A 战力={ia['max_bp']:,}  裸四维={ia['base_stats']}  含符={ia['after_rune_stats']}")
     print(f"  B 战力={ib['max_bp']:,}  裸四维={ib['base_stats']}  含符={ib['after_rune_stats']}")
     print(f"对称 {res['total']} 场 ({args.n}先手侧 + {args.n}后手侧):")
@@ -540,7 +549,7 @@ def cmd_sweep(args: argparse.Namespace, eng: SimulatorEngine) -> None:
 
 
 def cmd_check() -> None:
-    p = subprocess.run([sys.executable, str(HERE / 'test_sim.py')], check=False)
+    p = subprocess.run([sys.executable, '-m', 'unittest', 'discover', '-s', str(HERE), '-p', 'test_*.py', '-v'], check=False)
     sys.exit(p.returncode)
 
 

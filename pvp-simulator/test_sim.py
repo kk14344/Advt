@@ -4,26 +4,49 @@ from __future__ import annotations
 
 import copy
 import json
+import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import unittest
 import urllib.request
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
+from PIL import Image
+
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 
-from engine import PERMANENT_TITLE_BONUS, SimulatorEngine
+from engine import DEFAULT_DATA_DIR, PERMANENT_TITLE_BONUS, SimulatorEngine
+from export_card import export_formation_png
 import web_ui
 
 
 class SimulatorTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
-        cls.eng = SimulatorEngine()
+        # These seven recorded panels belong to the 2026-11-25 catalog. Live sync
+        # must not silently change the inputs of historical regression samples.
+        cls.fixture_dir = tempfile.TemporaryDirectory(prefix='maowa_legacy_regression_')
+        fixture = Path(cls.fixture_dir.name)
+        for source in DEFAULT_DATA_DIR.glob('*.json'):
+            if source.name == 'current-mercenary-definitions.json':
+                continue
+            shutil.copyfile(source, fixture / source.name)
+        shutil.copyfile(HERE / 'fixtures' / 'legacy_mercenary_definitions_20261125.json',
+                        fixture / 'current-mercenary-definitions.json')
+        if (DEFAULT_DATA_DIR / 'portrait-cache').exists():
+            shutil.copytree(DEFAULT_DATA_DIR / 'portrait-cache', fixture / 'portrait-cache')
+        cls.eng = SimulatorEngine(data_dir=fixture)
+        cls.cli_env = {**os.environ, 'PVP_DATA_DIR': str(fixture), 'PYTHONIOENCODING': 'utf-8'}
         cls.presets = json.loads((HERE / 'presets.json').read_text(encoding='utf8'))
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.fixture_dir.cleanup()
 
     def test_balanced_stats_and_rules_both_modes(self) -> None:
         max_info = self.eng.inspect_team(self.presets['my_best_balanced'], mode='max')
@@ -226,11 +249,11 @@ class SimulatorTests(unittest.TestCase):
         self.assertEqual(int(post_bp), 1700000)
 
     def test_cli_commands(self) -> None:
-        p = subprocess.run([sys.executable, str(HERE / 'sim.py'), 'find', '大魔王'], capture_output=True, text=True, check=True)
+        p = subprocess.run([sys.executable, str(HERE / 'sim.py'), 'find', '大魔王'], capture_output=True, encoding='utf8', env=self.cli_env, check=True)
         self.assertIn('19000177', p.stdout)
-        p2 = subprocess.run([sys.executable, str(HERE / 'sim.py'), 'vs', 'my_best_balanced', 'friend_GE0Z2', '-n', '20', '--mode', 'server30'], capture_output=True, text=True, check=True)
+        p2 = subprocess.run([sys.executable, str(HERE / 'sim.py'), 'vs', 'my_best_balanced', 'friend_GE0Z2', '-n', '20', '--mode', 'server30'], capture_output=True, encoding='utf8', env=self.cli_env, check=True)
         self.assertIn('综合胜率', p2.stdout)
-        p3 = subprocess.run([sys.executable, str(HERE / 'sim.py'), 'profile'], capture_output=True, text=True, check=True)
+        p3 = subprocess.run([sys.executable, str(HERE / 'sim.py'), 'profile'], capture_output=True, encoding='utf8', env=self.cli_env, check=True)
         self.assertIn('account_profile.json', p3.stdout)
         self.assertIn('4/4/4/4', p3.stdout)
 
@@ -315,15 +338,35 @@ class SimulatorTests(unittest.TestCase):
         p_mat = subprocess.run(
             [sys.executable, str(HERE / 'sim.py'), 'matrix', '--mode', 'fair_eq',
              '--teams', 'v14_meiling_all4_single,v13_all4_60plus_king,v10_recovery_02_15_16', '-n', '25', '--workers', '1'],
-            capture_output=True, text=True, check=True,
+            capture_output=True, encoding='utf8', env=self.cli_env, check=True,
         )
         self.assertIn('Nash', p_mat.stdout)
         p_sw = subprocess.run(
             [sys.executable, str(HERE / 'sim.py'), 'sweep', 'v14_meiling_all4_single',
              '--vs', 'v13_all4_60plus_king', '--param', 'q7_c2', '--values', '0,2', '-n', '20', '--workers', '1'],
-            capture_output=True, text=True, check=True,
+            capture_output=True, encoding='utf8', env=self.cli_env, check=True,
         )
         self.assertIn('q7_c2=0', p_sw.stdout)
+
+    def test_png_metadata_preserves_battle_v2_talent_allocation_without_member_ids(self) -> None:
+        team = copy.deepcopy(self.presets['v14_meiling_all4_single'])
+        team['battle_v2_talents'] = {
+            'rulesVersion': 'creator-battle-v2-talents-1',
+            'pool': {'crit': 17, 'guard': 5, 'heal': 4, 'universal': 4, 'total': 30},
+            'ranks': {'shield_edge': 3, 'vital_guard': 3},
+            'memberIdsSorted': list(range(1, 31)), 'memberRevision': 50, 'buildRevision': 45,
+        }
+        expected = {
+            'rulesVersion': 'creator-battle-v2-talents-1',
+            'pool': {'crit': 17, 'guard': 5, 'heal': 4, 'universal': 4, 'total': 30},
+            'ranks': {'shield_edge': 3, 'vital_guard': 3},
+        }
+        with tempfile.TemporaryDirectory() as temp_dir:
+            out = Path(temp_dir) / 'talents.png'
+            export_formation_png(self.eng, team, out, mode='server30')
+            with Image.open(out) as image:
+                payload = json.loads(image.info['maowa_formation_v1'])
+        self.assertEqual(payload['battle_v2_talents'], expected)
 
     def test_web_ui_http_endpoints(self) -> None:
         srv = ThreadingHTTPServer(('127.0.0.1', 0), web_ui.SimHandler)

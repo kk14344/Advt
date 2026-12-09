@@ -1,0 +1,24 @@
+{
+  "source_url": "https://47.101.70.170/assets/main/index.f3cdc.js",
+  "captured": "2026-12-04",
+  "source_sha256": "13d592a22a826078d2bb8d8cddaca4b320828c191d7b8ac074e8e3e40dc1eafe",
+  "modules_sha256": "955d05630a92e815b56679a3fafa86c62bb25b9ea965c912009b448a53c60738",
+  "rulesVersion": "creator-battle-v2-talents-1",
+  "modules": [
+    "chunks:///_virtual/BattleV2Kernel.ts",
+    "chunks:///_virtual/BattleV2Buffs.ts",
+    "chunks:///_virtual/BattleV2Amounts.ts",
+    "chunks:///_virtual/BattleV2Types.ts",
+    "chunks:///_virtual/BattleV2BuffCatalog.ts",
+    "chunks:///_virtual/BattleV2Talents.ts",
+    "chunks:///_virtual/BattleV2TalentCatalog.ts",
+    "chunks:///_virtual/BattleV2TalentAttack.ts",
+    "chunks:///_virtual/BattleV2LegacyCompiler.ts",
+    "chunks:///_virtual/BattleV2Plans.ts",
+    "chunks:///_virtual/BattleV2LegacyFormula.ts",
+    "chunks:///_virtual/BattleV2Report.ts",
+    "chunks:///_virtual/BattlePresentation.ts",
+    "chunks:///_virtual/FormationTalentState.ts",
+    "chunks:///_virtual/BattleV2Rules.ts"
+  ]
+}

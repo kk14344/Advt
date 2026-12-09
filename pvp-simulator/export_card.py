@@ -367,6 +367,22 @@ def render_formation_card(
     HUD_H = 82
     has_q7_row = info['q7_summary']['c2_limit'] is not None
     FOOTER_H = 180 if has_q7_row else 146
+    talent = info.get('battle_v2_talents')
+    talent_lines: list[str] = []
+    if talent is not None:
+        names = {node['id']: node['name'] for node in eng.get_catalog()['battle_v2_talents']['talents']}
+        labels = [f'{names[key]} {rank}' for key, rank in talent['ranks'].items() if rank]
+        measure = ImageDraw.Draw(Image.new('RGB', (1, 1)))
+        line = ''
+        for label in labels:
+            candidate = f'{line} · {label}' if line else label
+            if line and measure.textlength(candidate, font=_ui_font(17)) > W - 56:
+                talent_lines.append(line)
+                line = label
+            else:
+                line = candidate
+        talent_lines.append(line or '未投入天赋')
+        FOOTER_H += 26 + 22 * len(talent_lines)
 
     live_rows = (live_report or {}).get('results') or []
     LIVE_H = (118 + len(live_rows) * 38) if live_rows else 0
@@ -699,6 +715,15 @@ def render_formation_card(
         )
         draw.text((28, row4_y), _truncate_text(draw, row4_txt, f_ft_body, W - 56), font=f_ft_body, fill='#FFE58A')
 
+    if talent is not None:
+        ty = fy + (162 if has_q7_row else 128)
+        text = (f"Battle V2 · 天赋 {talent['used']}/{talent['pool']['total']} 点  |  "
+                f"暴击池{talent['pool']['crit']} / 防王池{talent['pool']['guard']} / 回复池{talent['pool']['heal']} / 通用{talent['pool']['universal']}"
+                "  |  模拟用例")
+        draw.text((28, ty), text, font=f_ft_small, fill='#FFE58A')
+        for idx, line in enumerate(talent_lines):
+            draw.text((28, ty + 24 + idx * 22), line, font=f_ft_small, fill='#D5C89E')
+
     # ── 5. OPTIONAL SEAMLESS LIVE VERIFICATION SCORECARD (一图流实机复核战绩区) ──
     if live_rows:
         ly = fy_end + 8
@@ -807,6 +832,13 @@ def _build_png_meta(
         'runes': [[int(r['id']), int(r.get('lv', 20))] for r in info['runes']],
         'slots': [{'id': int(s['id']), 'name': s.get('name', ''), 'wash': s.get('wash', '')} for s in info['slots']],
     }
+    talent_state = team.get('battle_v2_talents')
+    if isinstance(talent_state, dict) and isinstance(talent_state.get('ranks'), dict):
+        payload['battle_v2_talents'] = {
+            'rulesVersion': str(talent_state.get('rulesVersion', '')),
+            'pool': talent_state.get('pool', {}),
+            'ranks': talent_state['ranks'],
+        }
     if mode_overrides:
         payload['mode_overrides'] = mode_overrides
     if live_report:

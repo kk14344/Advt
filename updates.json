@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-09T16:28:40Z",
+  "updatedAt": "2026-12-12T13:11:50Z",
   "channels": {
     "official": {
       "version": "1.1.2",
@@ -27,16 +27,16 @@
       "releaseUrl": "https://github.com/kk14344/Advt/releases/tag/testpvp-v1.1.4"
     },
     "lowload": {
-      "version": "1.1.4",
-      "tag": "lowload-v1.1.4",
+      "version": "1.1.5",
+      "tag": "lowload-v1.1.5",
       "fileName": "冒险与挖矿自动助手-低负载版.exe",
       "assetName": "AandmAuto-LowLoad.exe",
-      "sha256": "f9603e9bcb6892a31132641e98cb1e4aa783a2411e03a78d201351dda1ed6186",
-      "size": 5858304,
-      "publishedAt": "2026-12-09T16:28:40Z",
-      "notes": "Merge remote-tracking branch 'origin/main'",
-      "downloadUrl": "https://github.com/kk14344/Advt/releases/download/lowload-v1.1.4/AandmAuto-LowLoad.exe",
-      "releaseUrl": "https://github.com/kk14344/Advt/releases/tag/lowload-v1.1.4"
+      "sha256": "8f23ea9859b10b079da4f1de21d45880ccd3f8c7c6074218d599310f92f7110a",
+      "size": 5888000,
+      "publishedAt": "2026-12-12T13:11:50Z",
+      "notes": "v1.1.5 正式服低负载版：新增挖矿统计实时矿镐速率（近30秒 镐/秒）；修复活动领奖迷之钥匙收据超时与未决写重连防重发隔离锁；补齐洞窟战力降档、虚空商店原生兑换、矿山护卫/矿车200钻刷新/大地之心上限停/自动进矿区四项设置；修复 Windows 长路径缓存预加载及发布更新日志丢失问题。",
+      "downloadUrl": "https://github.com/kk14344/Advt/releases/download/lowload-v1.1.5/AandmAuto-LowLoad.exe",
+      "releaseUrl": "https://github.com/kk14344/Advt/releases/tag/lowload-v1.1.5"
     }
   },
   "mirrors": [

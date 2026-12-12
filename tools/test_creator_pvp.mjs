@@ -191,6 +191,33 @@ test('battle stop neither resends unresolved challenge nor unlocks another PvP j
   const rejected = r.api.runCmd('start_merc_gear'); assert.ok(rejected === false || rejected.ok === false); pending.resolve(validBattle());
   await r.until(() => r.api.runCmd('pvp_battle_status').done); assert.equal(r.C.pvpTaskActive, false); assert.equal(r.api.runCmd('pvp_battle_status').wins, 0);
 });
+test('cancelled challenge with a resolved ACK quarantines the result and blocks retry', async () => {
+  const r = fixture(), pending = defer(), id = 'cancelled-battle-1';
+  r.on('challenge_friend', () => pending.promise);
+  assert.equal(r.api.runCmd('pvp_battle_start', { request_id: id, uid: 'friend-1', count: 5 }).ok, true);
+  await r.until(() => r.calls('challenge_friend').length === 1);
+  r.api.runCmd('pvp_battle_stop', { request_id: id });
+  pending.resolve(validBattle(true));
+  await r.until(() => r.api.runCmd('pvp_battle_status', { request_id: id }).done);
+  assert.equal(r.api.runCmd('pvp_battle_status', { request_id: id }).wins, 0);
+  assert.equal(r.C.pvpNeedsReload(), true);
+  const retry = r.api.runCmd('pvp_battle_start', { request_id: 'cancelled-battle-2', uid: 'friend-1', count: 1 });
+  assert.equal(retry.ok, false); assert.match(retry.err, /重新加载/);
+  assert.equal(r.calls('challenge_friend').length, 1);
+});
+test('cancelling a battle before sending the challenge leaves it safe to restart', async () => {
+  const r = fixture(), pending = defer();
+  r.on('query_social_info', () => pending.promise);
+  assert.equal(r.api.runCmd('pvp_battle_start', { uid: 'friend-1', count: 1 }).ok, true);
+  await r.until(() => r.calls('query_social_info').length === 1);
+  r.api.runCmd('pvp_battle_stop');
+  pending.resolve({ result: 'success', friends: [{ user_id: 'friend-1' }] });
+  await r.until(() => r.api.runCmd('pvp_battle_status').done);
+  assert.equal(r.calls('challenge_friend').length, 0);
+  r.on('challenge_friend', validBattle());
+  const restarted = await job(r, 'battle', { uid: 'friend-1', count: 1 });
+  assert.equal(restarted.wins, 1);
+});
 test('battle rejects numeric winner, mismatched friend UID and malformed V2 without counting losses', async () => {
   for (const response of [{ ...validBattle(), is_winner: 1 }, { ...validBattle(), user_id: 'wrong-friend' }, { ...validBattle(), battle_version: 2, battle_report: '{}' }]) {
     const r = fixture(); r.on('challenge_friend', response); const status = await job(r, 'battle', { uid: 'friend-1', count: 2 }, false);

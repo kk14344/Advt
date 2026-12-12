@@ -53,6 +53,11 @@ namespace AandmAuto
 		private int lastStatsSession = -1;
 		private readonly Dictionary<string, int> lastStatsRes = new Dictionary<string, int>();
 		private readonly Dictionary<string, int> lastStatsSpent = new Dictionary<string, int>();
+		private const double PickRateWindowSeconds = 30.0;
+		private readonly Queue<KeyValuePair<DateTime, int>> pickRateSamples = new Queue<KeyValuePair<DateTime, int>>();
+		private int pickRateWindowTotal;
+		private DateTime pickRateStartUtc = DateTime.MinValue;
+		private DateTime lastPickSampleUtc = DateTime.MinValue;
 		private bool miningStatsLoaded;
 		private bool miningStatsDirty;
 
@@ -146,7 +151,7 @@ namespace AandmAuto
 
 			lblMiningStatsTitle = new SmoothLabel
 			{
-				Text = "挖矿统计 · 今日 矿镐 0 次",
+				Text = "挖矿统计 · 0.00 镐/秒 · 今日 矿镐 0",
 				Dock = DockStyle.Fill,
 				AutoEllipsis = true,
 				BackColor = Color.Transparent,
@@ -438,13 +443,14 @@ namespace AandmAuto
 			bool reset = session != lastStatsSession || picks < lastStatsPicks;
 			if (reset)
 			{
-				// 新的自动挖矿会话（或页面重载）：本次计数从 0 开始。
+				// 新的自动挖矿会话（或页面重载）：本次计数从 0 开始，不把已有历史基数算进实时速率。
 				lastStatsSession = session;
 				lastStatsPicks = 0;
 				lastStatsStrength = 0;
 				lastStatsBp = 0;
 				lastStatsRes.Clear();
 				lastStatsSpent.Clear();
+				ResetPickRateWindow();
 			}
 			int picksDelta = picks - lastStatsPicks;
 			int strengthDelta = strength - lastStatsStrength;
@@ -452,6 +458,7 @@ namespace AandmAuto
 			lastStatsPicks = picks;
 			lastStatsStrength = strength;
 			lastStatsBp = bp;
+			RecordPickRateDelta(DateTime.UtcNow, reset ? 0 : picksDelta);
 
 			var resDelta = new Dictionary<string, int>();
 			object[] list = GetArray(stats, "list");
@@ -550,6 +557,54 @@ namespace AandmAuto
 			return "资源" + id;
 		}
 
+		private void ResetPickRateWindow()
+		{
+			pickRateSamples.Clear();
+			pickRateWindowTotal = 0;
+			pickRateStartUtc = DateTime.MinValue;
+			lastPickSampleUtc = DateTime.MinValue;
+		}
+
+		private void RecordPickRateDelta(DateTime nowUtc, int picksDelta)
+		{
+			if (picksDelta > 0)
+			{
+				if (pickRateStartUtc == DateTime.MinValue || (nowUtc - lastPickSampleUtc).TotalSeconds > PickRateWindowSeconds)
+				{
+					pickRateSamples.Clear();
+					pickRateWindowTotal = 0;
+					pickRateStartUtc = nowUtc;
+				}
+				pickRateSamples.Enqueue(new KeyValuePair<DateTime, int>(nowUtc, picksDelta));
+				pickRateWindowTotal += picksDelta;
+				lastPickSampleUtc = nowUtc;
+			}
+			PrunePickRateWindow(nowUtc);
+		}
+
+		private void PrunePickRateWindow(DateTime nowUtc)
+		{
+			DateTime cutoff = nowUtc.AddSeconds(-PickRateWindowSeconds);
+			while (pickRateSamples.Count > 0 && pickRateSamples.Peek().Key < cutoff)
+			{
+				pickRateWindowTotal -= pickRateSamples.Dequeue().Value;
+			}
+			if (pickRateWindowTotal <= 0 || pickRateSamples.Count == 0)
+			{
+				pickRateWindowTotal = 0;
+				pickRateStartUtc = DateTime.MinValue;
+			}
+		}
+
+		private double CurrentPickRatePerSecond(DateTime nowUtc)
+		{
+			PrunePickRateWindow(nowUtc);
+			if (pickRateWindowTotal <= 0 || pickRateStartUtc == DateTime.MinValue) return 0.0;
+			double elapsed = (nowUtc - pickRateStartUtc).TotalSeconds;
+			double denom = Math.Min(PickRateWindowSeconds, Math.Max(1.0, elapsed));
+			return pickRateWindowTotal / denom;
+		}
+
 		private void RenderMiningStats()
 		{
 			if (lblMiningStatsTitle == null || lblMiningStatsSpend == null) return;
@@ -560,9 +615,14 @@ namespace AandmAuto
 			int picks = BucketValue(bucket, "picks");
 			int strength = BucketValue(bucket, "strength");
 			int bp = BucketValue(bucket, "bp");
+			double pickRate = CurrentPickRatePerSecond(DateTime.UtcNow);
+			string rateText = pickRate.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
 
-			lblMiningStatsTitle.Text = string.Format("挖矿统计 · 今日 矿镐 {0} · 力量 +{1}",
-				FormatGame(picks), FormatGame(strength));
+			lblMiningStatsTitle.Text = string.Format("挖矿统计 · {0} 镐/秒 · 今日 矿镐 {1}",
+				rateText, FormatGame(picks));
+			hints.SetToolTip(lblMiningStatsTitle, string.Format(
+				"近30秒实时速率：{0} 镐/秒（约 {1} 镐/分）\r\n统计自动挖矿期间的矿镐消耗与全部掉落（净变化），并记录每场战斗的战报；按自然日累计保存在本机。",
+				rateText, FormatGame((long)Math.Round(pickRate * 60.0))));
 
 			// 掉落收益网格：产物清单顺序（净变化），随后是钥匙净消耗与其他资源
 			var items = new List<string>();
@@ -632,8 +692,8 @@ namespace AandmAuto
 				dropGrid.Height = rows * 22;
 			}
 
-			lblMiningStatsSpend.Text = string.Format("已消耗矿镐 {0}  矿工包 {1}",
-				FormatGame(picks), FormatGame(MapValue(spent, "29")));
+			lblMiningStatsSpend.Text = string.Format("已消耗矿镐 {0}  速率 {1} 镐/秒  矿工包 {2}",
+				FormatGame(picks), rateText, FormatGame(MapValue(spent, "29")));
 			if (strength > 0 || bp > 0)
 			{
 				lblMiningStatsSpend.Text += string.Format("  力量点数 +{0}  主角战力 +{1}",
@@ -702,9 +762,13 @@ namespace AandmAuto
 					"{\"id\":35,\"name\":\"契约石\",\"num\":1}],\"spent\":{},\"report\":[]}";
 				ApplyMiningStats(json.Deserialize<Dictionary<string, object>>(s1));
 				ApplyMiningStats(json.Deserialize<Dictionary<string, object>>(s2));
+				double midRate = CurrentPickRatePerSecond(DateTime.UtcNow);
+				report["midPickRate"] = Math.Round(midRate, 2);
 				report["reportRows"] = currentReport.Count;
 				report["text"] = rtbReport != null ? rtbReport.Text : "";
 				ApplyMiningStats(json.Deserialize<Dictionary<string, object>>(s3));
+				double afterResetRate = CurrentPickRatePerSecond(DateTime.UtcNow);
+				report["afterResetPickRate"] = Math.Round(afterResetRate, 2);
 
 				string key = StatsTodayKey();
 				Dictionary<string, int> today = TodayStats();
@@ -740,7 +804,9 @@ namespace AandmAuto
 				report["reloadedGoldNet"] = goldNet;
 				report["result"] = (BucketValue(again, "picks") == 1093
 					&& MapValue(miningStatsRes[StatsTodayKey()], "7") == 600
-					&& goldNet == 22998000) ? "passed" : "failed";
+					&& goldNet == 22998000
+					&& midRate > 0.0 && midRate <= 10.5
+					&& afterResetRate == 0.0) ? "passed" : "failed";
 			}
 			catch (Exception ex)
 			{
@@ -770,6 +836,7 @@ namespace AandmAuto
 			lastStatsPicks = 0;
 			lastStatsStrength = 0;
 			lastStatsBp = 0;
+			ResetPickRateWindow();
 			currentReport.Clear();
 			reportPage = 0;
 			lastDropKey = null;

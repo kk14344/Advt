@@ -56,7 +56,9 @@ namespace AandmAuto
 
         private async void FastTaskTick(object sender,EventArgs e)
         {
-            if(taskPumpBusy || IsDisposed || !coreReady || taskInitializing) return;
+            if (IsDisposed) return;
+            UpdateTaskPumpInterval();
+            if(taskPumpBusy || !coreReady || taskInitializing) return;
             taskPumpBusy=true;
             try {
                 switch (activeTask)
@@ -89,6 +91,15 @@ namespace AandmAuto
             return DateTime.Now.AddSeconds(Math.Min(15.0, clamped));
         }
 
+        private void UpdateTaskPumpInterval()
+        {
+            if (dailyTaskTimer == null || IsDisposed) return;
+            // The official edition can check its 30 ms next-step deadline more
+            // closely while a task runs. Low-load and test-PvP keep their cadence.
+            int interval = !BuildEdition.IsLowLoad && !BuildEdition.IsTestPvp && HasActiveTask ? 10 : 25;
+            if (dailyTaskTimer.Interval != interval) dailyTaskTimer.Interval = interval;
+        }
+
         private async void CancelTaskInPage()
         {
             if (!coreReady || IsDisposed) return;
@@ -98,6 +109,7 @@ namespace AandmAuto
 
         private void RefreshTaskControls()
         {
+            UpdateTaskPumpInterval();
             UpdateGamePollInterval();
             if (AnyTaskRunning() && runtimeHeartbeat != null) KeepPageRunning();
             if (btnMain == null || btnDaily == null || btnArena == null) return;

@@ -4,6 +4,7 @@
   var R = C.taskRuntime;
   if (!R) throw new Error('Creator task runtime must load before growth runners');
   var rpc = R.rpc, assert = R.assert;
+  var MAX_ALREADY_SOLVED_REPLIES = 3;
   async function runeSnapshot(st) {
     var r = await rpc(st, 'query_rune_loadouts', {});
     assert(Array.isArray(r.rune_list) && Array.isArray(r.rune_temporary_list) && Array.isArray(r.rune_loadouts) && r.rune_loadouts.length === 3 && Number.isInteger(r.loadout_index) && r.loadout_index >= 1 && r.loadout_index <= 3, '符文配装快照不完整，停止消耗材料');
@@ -185,6 +186,7 @@
     var attempts = Object.create(null);
     var blocked = Object.create(null);
     var localCooldowns = Object.create(null);
+    var alreadySolvedReplies = Object.create(null);
     await R.plan(st, rules.query(R.port()));
     function buildCandidates(snapshot) {
       var portObj = typeof R.port === 'function' ? R.port() : null;
@@ -257,9 +259,16 @@
           R.note(st, '主线关卡 ' + snapshot.current + ' 战力不足，已切换其他难度或区域');
           continue;
         }
-        if (/already_solved/.test(msg)) { await R.plan(st, rules.query(R.port())); continue; }
+        if (/already_solved/.test(msg)) {
+          var replies = alreadySolvedReplies[snapshot.current] = (alreadySolvedReplies[snapshot.current] || 0) + 1;
+          if (replies >= MAX_ALREADY_SOLVED_REPLIES) R.skip('主线状态连续未同步，已停止重复挑战');
+          await R.plan(st, rules.query(R.port()));
+          await R.wait(st, '等待主线状态同步', 0.5);
+          continue;
+        }
         throw solveErr;
       }
+      delete alreadySolvedReplies[snapshot.current];
       i++;
       if (result.result === 'battle_failure' || result.is_winner === false) {
         attempts[snapshot.current] = (attempts[snapshot.current] || 0) + 1;
@@ -279,6 +288,7 @@
     var native = st.context && st.context.adventure;
     if (native && typeof native.progress === 'function') return nativePush(st, p, native);
     var limit = p.count === undefined ? 100 : Number(p.count), cooldowns = {}, attempts = Object.create(null), blocked = Object.create(null), deadline = Date.now() + 300000;
+    var alreadySolvedReplies = Object.create(null);
     assert(Number.isInteger(limit) && limit >= 1 && limit <= 1000, '推关次数无效');
     var incomes = R.rows('adventure_income'), mazes = R.rows('adventure_maze');
     for (var i = 0; i < limit;) {
@@ -348,7 +358,13 @@
         R.note(st, '主线关卡 ' + row.id + ' 战力不足，已切换其他难度或区域');
         continue;
       }
-      if (r.result === 'already_solved') continue;
+      if (r.result === 'already_solved') {
+        var replies = alreadySolvedReplies[row.id] = (alreadySolvedReplies[row.id] || 0) + 1;
+        if (replies >= MAX_ALREADY_SOLVED_REPLIES) R.skip('主线状态连续未同步，已停止重复挑战');
+        await R.wait(st, '等待主线状态同步', 0.5);
+        continue;
+      }
+      delete alreadySolvedReplies[row.id];
       i++;
       if (r.result === 'battle_failure' || r.is_winner === false) {
         attempts[row.id] = (attempts[row.id] || 0) + 1;

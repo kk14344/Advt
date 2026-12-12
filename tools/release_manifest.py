@@ -55,9 +55,16 @@ def main():
     parser.add_argument('--channel', choices=['official', 'lowload', 'testpvp', 'all'], default='all')
     parser.add_argument('--version', default='1.0.0')
     parser.add_argument('--notes', default='初始版本发布')
+    parser.add_argument('--notes-file', type=Path, help='Read release notes from a UTF-8 file (overrides --notes when non-empty)')
     parser.add_argument('--skip-build', action='store_true')
     parser.add_argument('--asset-ascii', action='store_true', help='Use ASCII release asset filenames for downloadUrl')
     args = parser.parse_args()
+
+    notes_text = args.notes
+    if args.notes_file is not None:
+        file_notes = args.notes_file.read_text(encoding='utf-8-sig').strip()
+        if file_notes:
+            notes_text = file_notes
 
     cfg = json.loads(CONFIG_PATH.read_text(encoding='utf-8'))
     repo_url = cfg.get('repoUrl', '').rstrip('/')
@@ -105,7 +112,7 @@ def main():
             'sha256': digest,
             'size': size,
             'publishedAt': now_iso,
-            'notes': args.notes,
+            'notes': notes_text,
             'downloadUrl': dl_url,
             'releaseUrl': rel_url,
         }

@@ -61,7 +61,16 @@ jobs:
             if ($tag -match '^(official|lowload|testpvp)-v([0-9]+\.[0-9]+\.[0-9]+)$') {
               $channel = $Matches[1]
               $version = $Matches[2]
-              $notes = (git tag -l --format='%(contents)' $tag | Out-String).Trim()
+              # actions/checkout@v4 can peel local tag refs to lightweight commit refs;
+              # fetch the real annotated tag object from origin before reading its message.
+              git fetch --force origin "refs/tags/${tag}:refs/tags/${tag}" *> $null
+              $objType = (git cat-file -t "refs/tags/${tag}" 2>$null | Out-String).Trim()
+              if ($objType -eq 'tag') {
+                $notes = (git for-each-ref --format='%(contents)' "refs/tags/${tag}" | Out-String).Trim()
+              } else {
+                $notes = (git tag -l --format='%(contents)' $tag | Out-String).Trim()
+                if ($notes -match '^Merge ') { $notes = '' }
+              }
               if (-not $notes) { $notes = "发布 $channel v$version" }
             } else {
               throw "Invalid tag format: $tag (expected official-vX.Y.Z, lowload-vX.Y.Z or testpvp-vX.Y.Z)"
@@ -103,8 +112,7 @@ jobs:
       - name: Build executables & generate updates.json
         shell: pwsh
         run: |
-          $notes = (Get-Content -LiteralPath "$env:RUNNER_TEMP\release_notes.txt" -Raw -Encoding utf8).Trim()
-          python tools/release_manifest.py --channel "${{ steps.meta.outputs.channel }}" --version "${{ steps.meta.outputs.version }}" --notes $notes --asset-ascii
+          python tools/release_manifest.py --channel "${{ steps.meta.outputs.channel }}" --version "${{ steps.meta.outputs.version }}" --notes-file "$env:RUNNER_TEMP\release_notes.txt" --asset-ascii
           if (Test-Path -LiteralPath "dist/冒险与挖矿自动助手-优化版.exe") {
             Copy-Item -LiteralPath "dist/冒险与挖矿自动助手-优化版.exe" -Destination "dist/AandmAuto-Official.exe" -Force
           }

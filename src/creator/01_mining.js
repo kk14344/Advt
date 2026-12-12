@@ -94,7 +94,7 @@
       if (M.ownedWorld && M.ownedWorld.dispose) M.ownedWorld.dispose();
       if (typeof M.stopStream === 'function') M.stopStream();
       M.owner = session; M.character = character(); M.world = M.ownedWorld = M.stream = null; M.snapshot = M.lastRaw = null; M.tiles.clear(); M.search = M.reachable = M.route = M.cachedPlan = M.frontier = M.gridMeta = M.wait = null; M.failed.clear(); M.generation++; resetExploreState();
-      M.refillBlocked = M.resetBlocked = M.uncertain = M.respectAnimationUntil = false; M.needsSync = true; M.nightmareUntil = 0; M.lastRegion = 0;
+      M.refillBlocked = M.resetBlocked = M.uncertain = M.respectAnimationUntil = false; M.needsSync = true; M.nightmareUntil = 0; M.lastRegion = 0; M.enterAfter = 0;
       M.stats = { dig: 0, golem: 0, boss: 0, win: 0, lose: 0, chest: 0, mine: 0 }; M.picks = M.strength = M.bp = 0; M.resources = {}; M.spent = {}; M.session = M.session % 2147483646 + 1;
     }
     if (view && view.world) M.world = view.world;
@@ -188,7 +188,14 @@
     M.lastQuery = Date.now();
   }
   function success(r, name) { if (!r || r.result !== undefined && r.result !== 'success') throw new Error(name + ': ' + (r && r.result || '回包缺失')); return r; }
-  async function execute(plan) { if (!validToken(M.operation) || M.operation && !C.cfg.enabled) throw new Error('挖矿已停止或账号变化'); var r = await C.runPlan(plan); if (r && r.result !== 'battle_failure') success(r, plan.name); return r; }
+  async function execute(plan) {
+    var token = M.operation, generation = M.generation;
+    function valid() { return validToken(token) && (!token || C.cfg.enabled) && generation === M.generation; }
+    if (!valid()) throw new Error('挖矿已停止或矿区已变化');
+    var r = await C.runPlan(plan, valid);
+    if (r && r.result !== 'battle_failure') success(r, plan.name);
+    return r;
+  }
   async function region() {
     var stream = M.world && M.world.stream || M.stream; if (!stream) return;
     stream.expire(seconds());
@@ -905,13 +912,34 @@
     if (!C.contractCaptures || !C.contractCaptures.length) return;
     C.contractCaptures.forEach(function (e) { if (Date.now() - (e.sentAt || 0) < 5000) return; if (window.chrome && window.chrome.webview) { window.chrome.webview.postMessage({ type: 'contractStone', id: e.id, amount: e.amount, x: e.x, y: e.y, generation: e.generation }); e.sentAt = Date.now(); } });
   }
+  function enterMining() {
+    var app = C.getApp(), views = C.findComponents('MiningView'), view = views.find(function (v) {
+      return v && v.node && v.node.activeInHierarchy !== false && v.mapMode !== undefined;
+    });
+    if (view && view.mapMode) return false;
+    // Do not steal navigation from a different panel. Headless/older clients
+    // without native entrance state keep the existing data-only mining path.
+    if (!view && !(app && app.mainVisible === true && typeof app.openMining === 'function')) return false;
+    if (!C.cfg.autoEnter) { setStatus('请先进入矿区', '自动进矿区已关闭'); return true; }
+    if (Date.now() < (M.enterAfter || 0)) return true;
+    if (view && (view.cover || view.leaving || view.openingDistrict || view.refreshing || view.loaded === false || view.backgrounded || typeof view.openDistrict !== 'function')) return false;
+    if (app.navigatingWorld) return true;
+    M.enterAfter = Date.now() + 4000;
+    setStatus('正在进入矿区', '通过客户端原生入口加载地图');
+    launch('enter', async function () {
+      if (!C.cfg.enabled || !C.cfg.autoEnter) return;
+      if (view) await view.openDistrict(); else await app.openMining();
+    });
+    return true;
+  }
   function tick() {
     captures();
     if (C.cfg.enabled && C.cfg.autoMine && C.cfg.followMiningCamera) followMiningCamera();
     if (!C.cfg.enabled || !C.isInWorld() || M.pending || Date.now() < M.next || C.pvpTaskActive || (C.activeTask ? C.activeTask.status === 'running' : C.taskActive)) return;
     var controller = C.getRoster(); if (controller && (controller.busy || controller.readOnlyBusy)) return;
     discover();
-    if (M.uncertain || C.planUncertain) { setStatus('等待核对未确认操作', '请重新加载客户端后继续，避免重复消耗'); M.next = Date.now() + 2000; return; }
+    if (M.uncertain || C.planUncertain || C.nativeRecoveryRequired && C.nativeRecoveryRequired()) { setStatus('等待核对未确认操作', '请重新加载客户端后继续，避免重复消耗'); M.next = Date.now() + 2000; return; }
+    if (enterMining()) return;
     if (!M.snapshot || M.needsSync || Date.now() - (M.lastQuery || 0) > 10000) { setStatus('同步矿区'); launch('query', query); return; }
     var s = M.snapshot, w = M.world;
     var stream = w && w.stream || M.stream;
@@ -957,7 +985,10 @@
     if ((rw.stream && rw.stream.events || []).some(function (e) { return pendingEncounter(e) || e.event_type === 1 && e.end_time <= seconds(); })) { launch('random-event', randomEvent); return; }
     if (C.cfg.autoCaveBoss && s.cave_boss_lv > 0 && s.cave_boss_end_time > seconds() && C.resource('demon_medal') >= 2 && Date.now() >= (M.caveNext || 0)) { M.caveNext = Date.now() + 120000; launch('cave-boss', function () { return cave(99, s.cave_boss_lv); }); return; }
     if (!C.cfg.autoMine && !C.cfg.autoGolem && !C.cfg.autoBoss && ![40,41,42,43,44,45,48].some(allowedChest)) { setStatus('等待挖矿选项'); M.next = Date.now() + 1000; return; }
-    var configKey = [C.cfg.autoMine,C.cfg.autoGolem,C.cfg.autoBoss,C.cfg.autoTreasureEvent,C.cfg.allowLongOre,C.cfg.autoMiningTnt,C.cfg.reserveTnt,C.cfg.miningTntMinSaving,C.cfg.horizontalMining,C.cfg.horizontalStartDepth,C.cfg.horizontalBandMinY,C.cfg.horizontalBandMaxY,C.cfg.workshopShallowMining,C.cfg.workshopDepth,C.cfg.workshopMinutes,C.cfg.skipOneDemonKeyChest,C.cfg.autoChest,C.cfg.autoChest40,C.cfg.autoChest41,C.cfg.autoChest42,C.cfg.autoChest43,C.cfg.autoChest44,C.cfg.autoChest45,C.cfg.autoChest48,s.pickaxe_id].join('|');
+    // The effective long-ore limit changes route eligibility. Include the
+    // normalized value so a runtime settings change cannot reuse a plan that
+    // was built under a looser mining-time budget.
+    var configKey = [C.cfg.autoMine,C.cfg.autoGolem,C.cfg.autoBoss,C.cfg.autoTreasureEvent,C.cfg.allowLongOre,C.cfg.autoMiningTnt,C.cfg.reserveTnt,C.cfg.miningTntMinSaving,C.cfg.horizontalMining,C.cfg.horizontalStartDepth,C.cfg.horizontalBandMinY,C.cfg.horizontalBandMaxY,C.cfg.workshopShallowMining,C.cfg.workshopDepth,C.cfg.workshopMinutes,C.cfg.skipOneDemonKeyChest,C.cfg.autoChest,C.cfg.autoChest40,C.cfg.autoChest41,C.cfg.autoChest42,C.cfg.autoChest43,C.cfg.autoChest44,C.cfg.autoChest45,C.cfg.autoChest48,maxDigSec(),s.pickaxe_id].join('|');
     if (M.configKey !== configKey) { M.configKey = configKey; M.search = M.reachable = M.cachedPlan = M.frontier = M.gridMeta = null; resetExploreState(); }
     var bossKey = s.boss_pos && s.boss_time > 0 && C.cfg.autoBoss ? s.boss_pos.x + ':' + s.boss_pos.y : '';
     var cp = M.cachedPlan;

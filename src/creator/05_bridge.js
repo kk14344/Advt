@@ -120,6 +120,7 @@
       var samePvpRequest = starting && typeof C.pvpStartMatches === 'function' && C.pvpStartMatches(op, payload || {});
       if (starting && (C.pvpTaskActive || C.bridgeTaskDraining) && !samePvpRequest) return { ok: false, err: '当前任务的在途操作尚未结束' };
       if (starting && C.pvpNeedsReload && C.pvpNeedsReload()) return { ok: false, err: '上次操作结果未确认，请重新加载客户端后再试' };
+      if (starting && C.nativeRecoveryRequired && C.nativeRecoveryRequired()) return { ok: false, err: C.nativeRecoveryRequired() };
       var result = C.ops[op](payload || {});
       if (result && typeof result.then === 'function') {
         // A promise cannot cross ExecuteScript's synchronous DTO boundary.
@@ -151,6 +152,7 @@
     start: function () {
       if (!C.ensureReady()) return { ok: false, enabled: false, reason: 'waiting' };
       if (C.pvpNeedsReload && C.pvpNeedsReload()) return { ok: false, enabled: false, reason: '上次操作结果未确认，请重新加载客户端' };
+      if (C.nativeRecoveryRequired && C.nativeRecoveryRequired()) return { ok: false, enabled: false, reason: C.nativeRecoveryRequired() };
       C.cfg.enabled = true; safeTick(); syncSkipTimer(); schedule(); return { ok: true, enabled: true, reason: '' };
     },
     stop: function () {

@@ -840,7 +840,7 @@ namespace AandmAuto
 			panel.Controls.Add(SectionTitle("矿车运送与拦截设置", 12, 240));
 			OptionCheck(panel, "cartUpgradeMax", "免费刷新用完后一键升至最高级", 12, 274, 520);
 			OptionCheck(panel, "cartBuyEscort", "运送次数不足时买满可购次数", 12, 312, 520);
-			OptionCheck(panel, "cartPaidTargetRefresh", "拦截无 3/4 级目标时允许血钻刷新", 12, 350, 520);
+			OptionCheck(panel, "cartPaidTargetRefresh", "无3/4级目标可付费刷新（200血钻/次，每轮最多3次）", 12, 350, 520);
 
 			SetAlchemyTier(numbers["dailyAlchemyTier"]);
 		}
@@ -985,7 +985,7 @@ namespace AandmAuto
 			SetWorkshopMinutes(numbers["workshopMinutes"]);
 
 			OptionCheck(page, "autoUseEarthHeart", "矿镐不足时优先使用大地之心（含普通挖掘）", 12, 140, 560);
-			OptionCheck(page, "earthUseAll", "日常与工坊补充时一次用完大地之心", 12, 178, 560);
+			OptionCheck(page, "earthUseAll", "日常与工坊补充时用完大地之心（达到耐久上限即停）", 12, 178, 560);
 
 			page.Controls.Add(SectionTitle("工会首领", 8, 240));
 			page.Controls.Add(new SmoothLabel

@@ -556,8 +556,9 @@ namespace AandmAuto
                 {
                     return -1;
                 }
-                BootstrapAssetCache.StoreCreatorEntryForPreload(
+                bool stored = BootstrapAssetCache.StoreCreatorEntryForPreload(
                     item.PrimaryCachePath, res.ContentType, res.AllowOrigin, res.Body, item.PrimaryExtension);
+                if (!stored && !File.Exists(item.PrimaryCachePath)) return -1;
                 return res.Body.Length;
             }
 
@@ -580,7 +581,8 @@ namespace AandmAuto
                 {
                     return -1;
                 }
-                BootstrapAssetCache.StoreCreatorEntryForPreload(cachePath, res.ContentType, res.AllowOrigin, res.Body, ext);
+                bool stored = BootstrapAssetCache.StoreCreatorEntryForPreload(cachePath, res.ContentType, res.AllowOrigin, res.Body, ext);
+                if (!stored && !File.Exists(cachePath)) return -1;
                 return res.Body.Length;
             }
             return -1;

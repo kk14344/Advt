@@ -58,6 +58,10 @@ namespace AandmAuto
 		[STAThread]
 		private static void Main(string[] commandArgs)
 		{
+            // The legacy .NET target otherwise rejects hashed cache paths above MAX_PATH
+            // even though the executable manifest already opts into Windows long paths.
+            AppContext.SetSwitch("Switch.System.IO.UseLegacyPathHandling", false);
+            AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
             StartupArgs = commandArgs ?? new string[0];
             CheckinLaunch=Array.IndexOf(commandArgs,"--checkin-run")>=0;
             HarvestLaunch=Array.IndexOf(commandArgs,"--harvest-run")>=0;

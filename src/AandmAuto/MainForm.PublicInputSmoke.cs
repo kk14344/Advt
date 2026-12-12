@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Threading.Tasks;
@@ -19,11 +20,22 @@ namespace AandmAuto
             bool ready=false;
             try
             {
-                for(int i=0;i<160;i++)
+                var watch=Stopwatch.StartNew();
+                while(watch.Elapsed.TotalSeconds<80)
                 {
                     await Task.Delay(500);
-                    if(await ExecuteScriptAsync("Boolean(window.__MWA_APP && window.__MWA_APP.ready && window.__MWA_APP.ready() && document.querySelector('canvas'))")=="true"){ready=true;break;}
+                    if(injectedPage!=pageGeneration)continue;
+                    try
+                    {
+                        if(await ExecuteScriptAsync("Boolean(window.__MWA_APP && window.__MWA_APP.ready && window.__MWA_APP.ready() && document.querySelector('canvas'))")=="true"){ready=true;break;}
+                    }
+                    catch(TimeoutException)
+                    {
+                        // A busy renderer may still be completing page startup; retry
+                        // until the public client responds or the overall wait expires.
+                    }
                 }
+                if(!ready)throw new TimeoutException("等待公开页面脚本就绪超时");
                 report["creatorReady"]=ready;
                 if(ready)
                 {

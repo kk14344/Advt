@@ -1,7 +1,7 @@
 (function () {
   'use strict';
   var C = window.__MWA_CREATOR = window.__MWA_CREATOR || {};
-  C.VERSION = '1.1.4';
+  C.VERSION = '1.1.5';
   C.ops = C.ops || {};
   C.tickHandlers = C.tickHandlers || [];
   C.logs = C.logs || []; C.logSeq = C.logSeq || 0; C.logEpoch = C.logEpoch || (Date.now() % 2147483646 + 1);
@@ -133,6 +133,11 @@
   };
   C.spend = C.spend || { day: 0, session: 0, total: 0, deltas: {}, dayKey: '' };
   function identity() { var s = C.getSession(), p = C.getPlayer(); return s ? String(s.serverId) + ':' + String(p && p.ownId || s.playerId || '') : ''; }
+  // Keep unresolved mutations tied to a server/character, not to the currently
+  // selected account. Switching accounts or crossing midnight is not recovery.
+  C.nativeUncertain = C.nativeUncertain || Object.create(null);
+  C.nativeOwnerKey = function () { var s = C.getSession(), p = C.getPlayer(); return JSON.stringify([String(s && s.serverId || ''), String(p && p.ownId || s && s.playerId || '')]); };
+  C.nativeRecoveryRequired = function () { return C.nativeUncertain[C.nativeOwnerKey()] || ''; };
   function balances() { var p = C.getPlayer(), out = {}; if (p && p.resources && p.resources.forEach) p.resources.forEach(function (v, k) { out[k] = Number(v); }); return out; }
   function spendDay() { var s = C.getSession(); return Math.floor(((s && typeof s.now === 'function' ? s.now() : Date.now() / 1000) + 28800) / 86400); }
   C.spendTotal = function () { return (Number(C.cfg.spendDay) === spendDay() ? Number(C.cfg.spendBase) || 0 : 0) + C.spend.session; };
@@ -169,6 +174,7 @@
     if (!s || !C.isInWorld()) return Promise.reject(new Error('等待登录/连接恢复'));
     var operation = rpcTail.then(async function () {
       if (s !== C.getSession() || who !== identity() || !C.isInWorld()) throw new Error('账号或连接已变化，取消排队请求');
+      if (!/^(query_|check_)/.test(name) && C.nativeRecoveryRequired()) throw new Error(C.nativeRecoveryRequired());
       if (guard && !guard()) throw new Error('操作已取消或矿区已变化');
       observeSession(); var before = balances(); C.audit('out', name, request);
       try {
@@ -193,13 +199,20 @@
     });
     rpcTail = operation.catch(function () {}); return operation;
   };
-  C.runPlan = async function (plan) {
+  C.runPlan = async function (plan, guard) {
+    var owner = C.getSession(), who = identity(), recoveryKey = C.nativeOwnerKey(), sent = false, ended = false;
+    function checkOwner() {
+      if (ended || owner !== C.getSession() || who !== identity() || !C.isInWorld()) throw new Error('账号或游戏会话已变化，取消旧规则操作');
+      if (guard && !guard()) throw new Error('挖矿已停止或矿区已变化');
+    }
+    checkOwner();
+    if (C.nativeRecoveryRequired()) throw new Error(C.nativeRecoveryRequired());
     var message = plan.check && plan.check(); if (message) throw new Error(message);
     var controller = C.getRoster();
     if (controller && typeof controller.gameplay === 'function') {
       if (C.planUncertain || controller.busy || controller.readOnlyBusy || controller.suspended || controller.needsRefresh) throw new Error('原生控制器正在处理或需要同步');
       observeSession();
-      var before = controller.gameplayOutcome, beforeSeq = Number(before && before.sequence) || 0, deadline = Date.now() + 60000, owner = C.getSession(), who = identity(), prior = balances(), failure, matched = null;
+      var before = controller.gameplayOutcome, beforeSeq = Number(before && before.sequence) || 0, deadline = Date.now() + 60000, prior = balances(), failure, matched = null, epoch = controller.epoch;
       var waitResolve = null, waitTimer = 0, unsubscribe = null;
       function captureOutcome() {
         var o = controller.gameplayOutcome;
@@ -216,14 +229,28 @@
           });
           unsubscribe = typeof subscription === 'function' ? subscription : subscription && typeof subscription.unsubscribe === 'function' ? subscription.unsubscribe.bind(subscription) : null;
         }
-        C.audit('out', plan.name, plan.body || {});
-        var returned = controller.gameplay(plan, function (e) { failure = e || new Error(controller.message || '原生操作失败'); });
+        var guarded = Object.assign({}, plan, {
+          check: function () {
+            try { checkOwner(); } catch (e) { return e.message; }
+            return plan.check ? plan.check.call(plan) : '';
+          },
+          onSend: function () {
+            checkOwner();
+            if (sent) throw new Error('原生操作重复发送，已阻止');
+            if (plan.onSend) plan.onSend.call(plan);
+            sent = true; C.audit('out', plan.name, plan.body || {});
+          }
+        });
+        var returned = controller.gameplay(guarded, function (e) { failure = e || new Error(controller.message || '原生操作失败'); });
         if (returned && returned.then) await returned;
         while (Date.now() < deadline) {
-          if (owner !== C.getSession() || who !== identity()) throw new Error('会话变化，丢弃旧规则结果');
+          if (owner !== C.getSession() || who !== identity() || C.getRoster() !== controller || controller.epoch !== epoch) {
+            if (sent && !plan.readonly) C.nativeUncertain[recoveryKey] = '旧会话的原生操作结果未确认，请重新加载客户端';
+            throw new Error('会话变化，丢弃旧规则结果');
+          }
           captureOutcome();
-          var outcome = matched || controller.gameplayOutcome;
-          if (!controller.busy && !controller.readOnlyBusy && outcome && outcome !== before && (!before || outcome.sequence !== before.sequence)) {
+          var outcome = matched;
+          if (!controller.busy && !controller.readOnlyBusy && outcome) {
             if (outcome.id !== plan.id) throw new Error('原生规则回包 ID 不一致');
             if (outcome.receipt && outcome.receipt.issue) throw new Error(outcome.receipt.issue);
             var reply = outcome.body || outcome;
@@ -232,26 +259,41 @@
             if (plan.finish) plan.finish(reply);
             return reply;
           }
-          if (!controller.busy && failure) throw new Error(String(failure.message || failure));
-          if (!controller.busy && (controller.suspended || controller.needsRefresh)) throw new Error(controller.message || '原生规则需要恢复同步');
+          if (!controller.busy && failure) {
+            var failMsg = String(failure.message || failure);
+            if (sent && !plan.readonly) C.nativeUncertain[recoveryKey] = failMsg;
+            throw new Error(failMsg);
+          }
+          if (!controller.busy && (controller.suspended || controller.needsRefresh)) {
+            var suspendMsg = controller.message || '原生规则需要恢复同步';
+            if (sent && !plan.readonly) C.nativeUncertain[recoveryKey] = suspendMsg;
+            throw new Error(suspendMsg);
+          }
           await new Promise(function (resolve) {
             waitResolve = resolve;
             waitTimer = setTimeout(function () { waitResolve = null; waitTimer = 0; resolve(); }, 8);
           });
         }
-        C.planUncertain = true; throw new Error('原生规则超时，禁止自动重发；请重新加载客户端');
+        var timeout = '原生规则超时，禁止自动重发；请重新加载客户端';
+        if (sent && !plan.readonly) C.nativeUncertain[recoveryKey] = timeout;
+        throw new Error(timeout);
       } catch (err) {
         C.audit('error', plan.name, plan.body || {}, String(err && err.message || err));
         throw err;
       } finally {
+        ended = true;
         if (typeof unsubscribe === 'function') unsubscribe();
         if (waitTimer) clearTimeout(waitTimer);
         waitResolve = null;
       }
     }
     // Explicit completion also supports hosts without a mounted roster controller.
-    if (plan.onSend) plan.onSend();
-    var result = await C.rpc(plan.name, plan.body || {});
+    var result = await C.rpc(plan.name, plan.body || {}, function () {
+      checkOwner();
+      var error = plan.check && plan.check(); if (error) throw new Error(error);
+      if (plan.onSend) plan.onSend();
+      sent = true; return true;
+    });
     if (plan.validate) plan.validate(result);
     if (result && result.result && !['success', 'battle_failure'].includes(result.result)) throw new Error(plan.name + ': ' + result.result);
     for (var read of plan.reads || []) await C.rpc(read.name, read.body || {});

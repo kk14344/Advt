@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Web.WebView2.Core;
 
 namespace AandmAuto
 {
@@ -36,16 +37,36 @@ namespace AandmAuto
                     };
                 }
                 cache = new BootstrapAssetCache(webView.CoreWebView2, origin, cacheRoot);
-                webView.CoreWebView2.Navigate(origin.AbsoluteUri);
+                var navDone = new TaskCompletionSource<bool>();
+                EventHandler<CoreWebView2NavigationCompletedEventArgs> onNav = (s, ev) => navDone.TrySetResult(true);
+                webView.CoreWebView2.NavigationCompleted += onNav;
+                try
+                {
+                    webView.CoreWebView2.Navigate(origin.AbsoluteUri);
+                    await Task.WhenAny(navDone.Task, Task.Delay(12000));
+                }
+                finally
+                {
+                    webView.CoreWebView2.NavigationCompleted -= onNav;
+                }
                 var watch = Stopwatch.StartNew();
-                while (watch.Elapsed.TotalSeconds < 20)
+                while (watch.Elapsed.TotalSeconds < 25)
                 {
                     await Task.Delay(100);
-                    result = await ExecuteScriptAsync("window.fixtureResult||null");
-                    if (result != "null") break;
+                    try
+                    {
+                        result = await ExecuteScriptWithTimeoutAsync("window.fixtureResult||null", 4000);
+                    }
+                    catch (TimeoutException)
+                    {
+                        // A busy WebView2 renderer during cold startup may stall an early
+                        // script probe; retry until fixtureResult settles or 25s expires.
+                        continue;
+                    }
+                    if (!string.IsNullOrEmpty(result) && result != "null") break;
                 }
                 await Task.Delay(300);
-                if (result == "null") failure = "Fixture timed out";
+                if (string.IsNullOrEmpty(result) || result == "null") failure = "Fixture timed out";
             }
             catch (Exception error) { failure = error.ToString(); }
             File.WriteAllText(Path.Combine(DataRoot(), "asset-cache-fixture.json"), json.Serialize(new {

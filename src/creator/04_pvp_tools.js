@@ -138,6 +138,8 @@
         if (!/^query_/.test(command) && !/任务已停止|操作已取消|取消排队/.test(String(e && e.message || e))) markUncertain(j);
         throw e;
       }
+      // The mutation reached the server, but cancellation discards its outcome.
+      if (j.cancelled && !/^query_/.test(command)) markUncertain(j);
       guard(j);
       if (env && env.name && env.name !== command + '_ret') fail('回包命令不匹配：' + command);
       var data = env && env.body !== undefined ? env.body : env;

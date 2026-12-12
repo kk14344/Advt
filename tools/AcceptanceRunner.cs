@@ -72,7 +72,9 @@ internal static class AcceptanceRunner
                     if (publicCheck)
                     {
                         Run("public-login", "", Env("AANDM_PUBLIC_SMOKE", "1"), 115, "public-game-check.json");
-                        Run("public-input", "", Env("AANDM_PUBLIC_INPUT_SMOKE", "1"), 115, "public-input-check.json");
+                        Run("public-input", "", Env("AANDM_PUBLIC_INPUT_SMOKE", "1",
+                            "AANDM_DISABLE_PRELOAD", "1", "AANDM_DISABLE_BOOTSTRAP_CACHE", "1"),
+                            115, "public-input-check.json");
                     }
                     else Skip("public-login", "未选择 --public");
                 }

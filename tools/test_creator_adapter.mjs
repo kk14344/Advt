@@ -34,7 +34,10 @@ export class Clock {
 
 let native;
 export function nativeModules() {
-  if (native) return native;
+  if (!native) native = loadNativeModules();
+  return native;
+}
+export function loadNativeModules({ clock, activity = false } = {}) {
   const filename = process.env.CREATOR_PUBLIC_BUNDLE || NATIVE_FIXTURE;
   assert.ok(fs.existsSync(filename), 'Native Creator fixture missing: ' + filename);
   const definitions = new Map(), instances = new Map();
@@ -55,9 +58,19 @@ export function nativeModules() {
     wrapNativeSuper: Type => Type,
     createClass(Type, members, statics) { for (const [target, properties] of [[Type.prototype, members], [Type, statics]]) for (const p of properties || []) Object.defineProperty(target, p.key, { ...p, configurable: true, enumerable: false, ...(p.value ? { writable: true } : {}) }); return Type; }
   };
-  const context = vm.createContext({ console, URL, TextDecoder, TextEncoder, Uint8Array, setTimeout, clearTimeout,
+  const context = vm.createContext({ console, URL, TextDecoder, TextEncoder, Uint8Array,
+    setTimeout: clock ? (fn, ms) => clock.set(fn, ms) : setTimeout,
+    clearTimeout: clock ? id => clock.jobs.delete(id) : clearTimeout,
     System: { register(name, dependencies, declare) { definitions.set(name, { dependencies, declare }); } } });
   vm.runInContext(fs.readFileSync(filename, 'utf8'), context, { filename, timeout: 5000 });
+  if (!process.env.CREATOR_PUBLIC_BUNDLE) {
+    const supplemental = path.join(ROOT, 'tests/fixtures/creator-supplemental-rules.js');
+    vm.runInContext(fs.readFileSync(supplemental, 'utf8'), context, { filename: supplemental, timeout: 5000 });
+    if (activity) {
+      const activityFixture = path.join(ROOT, 'tests/fixtures/creator-activity-rules.js');
+      vm.runInContext(fs.readFileSync(activityFixture, 'utf8'), context, { filename: activityFixture, timeout: 5000 });
+    }
+  }
   function get(name) {
     if (name === 'cc') return cc;
     if (name.endsWith('/rollupPluginModLoBabelHelpers.js')) return helpers;
@@ -73,7 +86,7 @@ export function nativeModules() {
     });
     registration.execute(); return out;
   }
-  native = { get, filename, metadata: context.__CREATOR_NATIVE_FIXTURE_META, loaded: () => [...instances.keys()] }; return native;
+  return { get, filename, metadata: context.__CREATOR_NATIVE_FIXTURE_META, activityMetadata: context.__CREATOR_ACTIVITY_FIXTURE_META, loaded: () => [...instances.keys()] };
 }
 
 const EMPTY = new Set(('query_daily query_liveness_info query_mail_info query_vip query_resource_list query_troop_info query_user_base_info query_mining_info query_mining_project query_escort_info query_escort_times query_mine_info query_all_mine_rewards query_cultivation_info query_arena_rival query_vanity_maze_states query_vanity_troop query_vanity_goods query_guild query_guild_boss_info query_destiny_weapon query_weapon_star_info query_rune_loadouts query_rune_info query_social_info query_bag_info query_merchant query_resource_recycle query_carnival_config query_carnival_info query_adventure_maze_list take_check_in_reward escort_receive_reward escort_start get_mining_project_reward query_cave_event_config_info query_campaign_info query_expedition collect_dummy').split(' '));
@@ -95,7 +108,10 @@ const BODY = {
   sign_contract: ['mercenary_id'], upgrade_mercenary_force: ['mercenary_id'], change_mercenary_exproperty: ['mercenary_id', 'is_replace'],
   open_mercenary_artifact: ['mercenary_id', 'open_type'], upgrade_mercenary_artifact: ['mercenary_id'],
   choose_destiny_weapon: ['weapon_id', 'formation_id'], query_formation_talents: ['formationId', 'request_id'],
-  buy_store_goods: ['goods_id', 'num']
+  buy_store_goods: ['goods_id', 'num'], vanity_exchange_goods: ['good_id', 'num'], buy_cave_challenge: ['cave_type'],
+  query_mine_times: [], query_mine_rob_target_list: [], query_tramcar_list: [], query_rob_target_list: [],
+  escort_refresh_rob_target_list: ['refresh_type'], escort_rob_target: ['target_user_id'],
+  mine_rob_target: ['rob_type', 'target_user_id', 'mine_index', 'id', 'report_id']
 };
 export function validateBody(command, body) {
   const fields = BODY[command] || (EMPTY.has(command) ? [] : null);
@@ -108,7 +124,7 @@ export function validateBody(command, body) {
 }
 
 export function runtime(options = {}) {
-  const clock = new Clock(), packets = [], faults = [], responses = new Map(), tables = new Map(), components = new Map();
+  const clock = options.clock || new Clock(), packets = [], faults = [], responses = new Map(), tables = new Map(), components = new Map();
   const modules = new Map(), resources = new Map(Object.entries({ gold_coin: 100000000, blood_diamond: 1000, soul_chip: 5000, tnt: 10, demon_medal: 0, guild_boss_ticket: 0, junior_tool: 0, intermediate_tool: 0, senior_tool: 0, ultimate_tool: 0, fatecrystal: 0, ...options.resources }));
   const data = new Map(); let inFlight = 0, maxInFlight = 0, mounted = true;
   const gameplayListeners = new Set();
@@ -131,7 +147,7 @@ export function runtime(options = {}) {
     load(key, type, cb) { cb(new Error('Unloaded fixture table ' + key)); }
   } };
   const document = {}; Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
-  const natives = options.native === false ? null : nativeModules();
+  const natives = options.native === false ? null : options.nativeModules || nativeModules();
   const system = { resolve: x => x, get(name) { if (name === 'cc') return cc; const short = name.replace('chunks:///_virtual/', '').replace(/\.ts$/, ''); return modules.has(short) ? modules.get(short) : natives?.get(name); } };
   const RealDate = Date;
   class FakeDate extends RealDate { constructor(...args) { super(...(args.length ? args : [clock.time])); } static now() { return clock.time; } }
@@ -213,7 +229,7 @@ test('default native rules are reproducible repository fixtures', () => {
   assert.equal(source.metadata.modules.length, 17);
 });
 test('bridge identity, ready and exact C# snapshot DTO', () => {
-  const r = runtime(), a = r.api; assert.equal(a.version, '1.1.4'); assert.equal(a.backend, 'creator-3.8.8'); assert.equal(a.ready(), true);
+  const r = runtime(), a = r.api; assert.equal(a.version, '1.1.5'); assert.equal(a.backend, 'creator-3.8.8'); assert.equal(a.ready(), true);
   const s = a.snapshot(); for (const key of ['ready', 'backend', 'enabled', 'status', 'detail', 'stats', 'mining', 'mine', 'miningStats', 'miningWait', 'miningRoute', 'dailyReview', 'guildBossDone', 'encounterClearDays', 'spendTotal', 'auditSeq', 'logs', 'logSeq', 'logEpoch', 'allLogs', 'cfg', 'appCfg']) assert.ok(key in s, 'missing DTO ' + key);
   eq(Object.keys(s.stats).sort(), ['boss', 'chest', 'dig', 'golem', 'lose', 'mine', 'win']); assert.doesNotThrow(() => JSON.stringify(s));
   r.mount(false); assert.equal(a.ready(), false); assert.equal(a.start().ok, false);
@@ -410,9 +426,9 @@ test('Official resource table names mining stats without resource_info', () => {
   const r = runtime(); r.tables.set('resource', [{ ID: 7, name: 'copper' }]); r.C.miningRuntime.resources = { 7: 3 };
   eq(r.C.miningStats().list, [{ id: 7, num: 3, name: 'copper' }]);
 });
-test('Official Creator module set excludes PvP tools and keeps version 1.1.4', () => {
+test('Official Creator module set excludes PvP tools and keeps version 1.1.5', () => {
   const r = runtime();
-  assert.equal(r.api.version, '1.1.4'); assert.equal('pvp_deploy_start' in r.C.ops, false); assert.equal(typeof r.C.ops.daily_step, 'function');
+  assert.equal(r.api.version, '1.1.5'); assert.equal('pvp_deploy_start' in r.C.ops, false); assert.equal(typeof r.C.ops.daily_step, 'function');
 });
 
 export function dailyFixture(extra = {}) {
@@ -584,7 +600,7 @@ test('all documented bridge command names are actually registered', () => {
   for (const op of names) assert.equal(typeof r.C.ops[op], 'function', op);
 });
 
-const battleFixture = { result: 'success', is_winner: true, battle_property: '100:100#100:0#0:0#1:2:3:4;1:2:3:4;1:2:3:4;1:2:3:4;|66,20|66,20&1&0&1&0$0$0~0~0^0,0,0,0,0,0,0,0,0,0,0,0^0,0,0,0,0,0,0,0,0,0,0,0', battle_record: [1, 0, 0, 0, 0] };
+export const battleFixture = { result: 'success', is_winner: true, battle_property: '100:100#100:0#0:0#1:2:3:4;1:2:3:4;1:2:3:4;1:2:3:4;|66,20|66,20&1&0&1&0$0$0~0~0^0,0,0,0,0,0,0,0,0,0,0,0^0,0,0,0,0,0,0,0,0,0,0,0', battle_record: [1, 0, 0, 0, 0] };
 test('native CaveRules daily path uses cave_type/cave_lv and exhausts only free attempts', async () => {
   const r = dailyFixture();
   r.C.cfg.spendAllowCaveBuy = false;
@@ -699,6 +715,8 @@ test('mine research mask zero claims completed slots without dispatching', async
   r.on('mine_receive_reward', body => { info.mine_info_list.find(slot => slot.mine_index === body.mine_index).status = 0; r.set('query_mine_info', info); return { result: 'success', mine_index: body.mine_index }; });
   await task(r, 'mine_collect');
   eq(r.calls('mine_receive_reward').map(call => call.body), [{ mine_index: 1 }]); assert.equal(r.calls('mine_start').length, 0);
+  assert.equal(r.calls('query_cultivation_info').length, 0, 'no selected research means no cultivation read');
+  assert.equal(r.calls('query_mine_info').length, 2, 'the claim readback is reused for the final completion estimate');
 });
 test('native MiningWorld animationUntil and 5ms remain guard avoid 2s resync penalties', async () => {
   const r = runtime();
@@ -806,6 +824,13 @@ test('large mine completes route search in one tick, caches multi-step route, an
   await r.clock.advance(40);
   r.C.tickOnce(); await flush(); await r.until(() => r.calls('dig_block').length === 2 && !r.C.miningRuntime.pending);
   eq(r.calls('dig_block').map(c => c.body.position), [{ x: 6, y: 59 }, { x: 7, y: 59 }]);
+  // A cached route must be discarded when the effective long-ore limit is
+  // tightened below the duration of its next ordinary ore step.
+  const cachedBeforeLimitChange = r.C.miningRuntime.cachedPlan;
+  r.C.cfg.maxDigTime = 0.1;
+  await r.clock.advance(40);
+  r.C.tickOnce(); await flush();
+  assert.notEqual(r.C.miningRuntime.cachedPlan, cachedBeforeLimitChange, 'tightening maxDigTime must invalidate the old route');
 });
 test('time_limit rejection flips respectAnimationUntil fallback without 2s resync stall', async () => {
   const r = runtime();
@@ -1714,4 +1739,389 @@ test('nativePush and runPush switch across unlocked difficulties, bypass bp_limi
   assert.equal(state.maze_list[1].event_is_finish, true);
 });
 
+for (const [native, recovers] of [[false, false], [false, true], [true, false], [true, true]]) {
+  const expected = recovers ? 'recovers on a fresh snapshot' : 'stops repeated already-solved replies';
+  test(`${native ? 'native' : 'fallback'} push ${expected}`, async () => {
+    const r = dailyFixture();
+    const maze = { ID: 701, event_id: 801, event_time: 1 };
+    r.tables.set('adventure_maze', [maze]);
+    r.tables.set('adventure_event', [{ ID: 801, need_resource_id: '1', need_num: '10' }]);
+    let finished = false;
+    r.on('query_adventure_maze_list', () => {
+      if (recovers && r.calls('solve_adventure_event').length === 1) finished = true;
+      return { result: 'success', cur_maze_id: 701, maze_list: [{ id: 701, event_is_finish: finished, event_time: 10, box_num: 0 }] };
+    });
+    if (native) {
+      const adventure = {
+        snapshot: () => ({ current: 701, mazes: [{ id: 701, finished }] }),
+        progress: () => ({ boxes: 0, eventReady: true }),
+        maze: () => maze,
+        battleQuote: () => ({ costs: [] }),
+        query: () => ({ id: 'adv.query', name: 'query_adventure_maze_list', body: {}, readonly: true }),
+        solve: () => ({ id: 'adv.solve', name: 'solve_adventure_event', body: { event_id: 801 } })
+      };
+      r.app.nativeRosterContext = async () => ({ adventure, rules: {}, controller: r.controller });
+      descriptorController(r);
+    }
+    r.on('solve_adventure_event', body => {
+      assert.ok(r.calls('solve_adventure_event').length <= 3, 'must stop sending challenge requests');
+      return { result: 'already_solved', ...body };
+    });
+    const result = await task(r, 'push', { count: 20 });
+    assert.equal(result.partial, !recovers);
+    if (!recovers) assert.match(result.message, /连续未同步/);
+    assert.equal(r.calls('solve_adventure_event').length, recovers ? 1 : 3);
+    assert.equal(r.calls('query_adventure_maze_list').length, recovers ? 2 : 3);
+  });
+}
+
+test('native submission pre-send rejection reports the callback without a write or timeout lock', async () => {
+  const r=dailyFixture();
+  r.controller.gameplay=(p,fail)=>{r.controller.busy=true;r.clock.set(()=>{r.controller.busy=false;fail?.(new Error('任务条件已变化'));},10);};
+  r.C.taskRuntime.start('probe',st=>r.C.taskRuntime.plan(st,{id:'probe.reject',name:'take_check_in_reward',body:{},check:()=>''}),{});
+  const st=r.C.activeTask;
+  await r.clock.advance(100);
+  assert.equal(st.status,'error'); assert.match(st.message,/任务条件已变化/); assert.equal(st.writesTotal,0);
+  assert.equal(r.calls('take_check_in_reward').length,0); assert.equal(r.api.runCmd('start_orepacks'),true);
+});
+test('native submission read-local failure receives a callback instead of suspending the controller', async () => {
+  const r=dailyFixture();
+  r.controller.gameplay=(p,fail)=>{if(!fail){r.controller.suspended=true;r.controller.message='本次操作结果未确认';return;}fail(new Error('只读查询暂不可用'));};
+  r.C.taskRuntime.start('probe',st=>r.C.taskRuntime.plan(st,{id:'probe.read',name:'query_resource_list',body:{},readonly:true,reportReadFailureLocally:true}),{});
+  const st=r.C.activeTask;await r.clock.advance(100);
+  assert.equal(st.status,'error');assert.match(st.message,/只读查询暂不可用/);assert.equal(r.controller.suspended,false);assert.equal(st.writesTotal,0);
+});
+test('daily RPC dispatch guard cancels queued writes before the core transport sends', async () => {
+  for(const change of ['cancel','day']) {
+    const r=dailyFixture(),blocked=defer();r.on('query_merchant',()=>blocked.promise);
+    const blocker=r.C.rpc('query_merchant',{});await flush();
+    r.C.taskRuntime.start('probe',st=>r.C.taskRuntime.rpc(st,'take_check_in_reward',{}),{});
+    const st=r.C.activeTask;await flush(80);
+    if(change==='cancel')r.api.cancelTask();else r.clock.time+=86400000;
+    blocked.resolve({result:'success',order_list:[]});await blocker;await flush(100);
+    assert.equal(r.calls('take_check_in_reward').length,0,change);assert.equal(st.writesTotal,0,change);
+  }
+});
+test('native submission old account timeout cannot lock another account and remains blocked on return', async () => {
+  const r=dailyFixture();r.controller.gameplay=p=>{p.onSend?.();r.controller.busy=true;};
+  r.C.taskRuntime.start('probe',st=>r.C.taskRuntime.plan(st,{id:'probe.pending',name:'take_check_in_reward',body:{}}),{});
+  const old=r.C.activeTask;await flush(80);r.api.cancelTask();
+  r.session.playerId='character-8';r.player.ownId='character-8';r.controller.busy=false;
+  await r.clock.advance(61000);
+  assert.notEqual(old.status,'running');assert.equal(r.api.runCmd('start_orepacks'),true);
+  await r.until(()=>r.api.runCmd('orepacks_step').done);
+  r.session.playerId='character-7';r.player.ownId='character-7';
+  const refused=r.api.runCmd('start_orepacks');assert.ok(refused===false||refused?.ok===false,'original owner still needs explicit recovery');
+});
+test('native submission cancellation retains ownership until a sent write settles', async () => {
+  const r=dailyFixture();let sentPlan;
+  r.controller.gameplay=p=>{p.onSend?.();sentPlan=p;r.controller.busy=true;};
+  r.C.taskRuntime.start('probe',st=>r.C.taskRuntime.plan(st,{id:'probe.pending',name:'take_check_in_reward',body:{}}),{});
+  const old=r.C.activeTask;await flush(80);r.api.cancelTask();await r.clock.advance(100);
+  assert.equal(old.status,'running');assert.equal(old.writesTotal,1);
+  r.controller.gameplayOutcome={id:sentPlan.id,sequence:1,body:{result:'success'}};r.controller.busy=false;
+  await r.clock.advance(100);assert.equal(old.status,'cancelled');assert.equal(r.calls('take_check_in_reward').length,0);
+});
+test('native submission successful ACK with failed receipt remains unconfirmed and is never replayed', async () => {
+  const r=dailyFixture();let sends=0;
+  r.controller.gameplay=p=>{p.onSend?.();sends++;r.controller.gameplayOutcome={id:p.id,sequence:sends,body:{result:'success'},receipt:{issue:'奖励收据尚未确认'}};};
+  r.C.taskRuntime.start('probe',st=>r.C.taskRuntime.plan(st,{id:'probe.receipt',name:'take_check_in_reward',body:{}}),{});
+  const st=r.C.activeTask;await r.clock.advance(100);
+  assert.equal(st.status,'error');assert.match(st.message,/奖励收据尚未确认/);assert.equal(sends,1);
+});
+
+test('native queued descriptors recheck cancel, day, server and character immediately before send', async () => {
+  for (const change of ['cancel','day','server','character']) {
+    const r=dailyFixture();let queued,fail;
+    r.controller.gameplay=(p,f)=>{queued=p;fail=f;r.controller.busy=true;};
+    r.C.taskRuntime.start('probe',st=>r.C.taskRuntime.plan(st,{id:'queued',name:'take_check_in_reward',body:{},check:()=>''}),{});
+    const st=r.C.activeTask;await flush(80);assert.ok(queued);
+    if(change==='cancel')r.api.cancelTask();
+    if(change==='day')r.port.now=()=>r.session.now()+86400;
+    if(change==='server')r.session.serverId=31;
+    if(change==='character')r.player.ownId='character-8'; // Session may still cache the old playerId.
+    const reason=queued.check();assert.ok(reason,change);fail(new Error(reason));r.controller.busy=false;
+    await r.clock.advance(100);assert.notEqual(st.status,'running',change);assert.equal(st.writesTotal,0,change);
+    assert.equal(r.calls('take_check_in_reward').length,0,change);
+  }
+});
+test('native epoch reset quarantines only the unresolved owner including across server days', async () => {
+  const r=dailyFixture();r.controller.epoch=1;
+  r.controller.gameplay=p=>{p.onSend();r.controller.busy=true;};
+  r.C.taskRuntime.start('probe',st=>r.C.taskRuntime.plan(st,{id:'epoch',name:'take_check_in_reward',body:{}}),{});
+  const st=r.C.activeTask;await flush(80);r.controller.epoch++;r.controller.busy=false;
+  await r.clock.advance(100);assert.equal(st.status,'error');
+  r.port.now=()=>r.session.now()+86400;
+  assert.equal(r.api.runCmd('start_orepacks').ok,false,'new day does not clear an unresolved mutation');
+  r.session.serverId=31;assert.equal(r.api.runCmd('start_orepacks'),true,'different server is not quarantined');
+  await r.until(()=>r.api.runCmd('orepacks_step').done);
+  r.session.serverId=30;assert.equal(r.api.runCmd('start_orepacks').ok,false);
+});
+test('native timed-out pre-send job can never dispatch after its task has ended', async () => {
+  const r=dailyFixture();let queued;
+  r.controller.gameplay=p=>{queued=p;r.controller.busy=true;};
+  r.C.taskRuntime.start('probe',st=>r.C.taskRuntime.plan(st,{id:'late',name:'take_check_in_reward',body:{},check:()=>''}),{});
+  const st=r.C.activeTask;await flush(80);await r.clock.advance(61000);
+  assert.equal(st.status,'error');assert.equal(st.writesTotal,0);
+  assert.match(queued.check(),/取消/);assert.throws(()=>queued.onSend(),/取消/);
+  assert.equal(r.calls('take_check_in_reward').length,0);
+});
+test('native descriptor lifecycle preserves hooks and records ACK versus verification failure', async () => {
+  for(const bad of [false,true]) {
+    const r=dailyFixture(),hooks=[];descriptorController(r);
+    r.on('take_check_in_reward',{result:'success'});
+    r.C.taskRuntime.start('probe',st=>r.C.taskRuntime.plan(st,{
+      id:'lifecycle',name:'take_check_in_reward',body:{},
+      check:()=>{hooks.push('check');return '';},onSend:()=>hooks.push('send'),
+      validate:()=>hooks.push('ack'),reads:[],verify:()=>{hooks.push('verify');if(bad)throw new Error('状态读回不一致');},
+      finish:()=>hooks.push('finish')
+    }),{});
+    const st=r.C.activeTask;await r.clock.advance(100);
+    assert.equal(st.writesTotal,1);assert.equal(r.calls('take_check_in_reward').length,1);
+    assert.ok(hooks.indexOf('send')<hooks.indexOf('ack'));assert.ok(hooks.indexOf('ack')<hooks.indexOf('verify'));
+    assert.equal(hooks.includes('finish'),!bad);assert.equal(st.status,bad?'error':'done');
+    assert.ok(r.C.auditRows.some(row=>row.dir==='ack'&&row.name==='take_check_in_reward'));
+    if(bad)assert.ok(r.C.auditRows.some(row=>row.dir==='error'&&row.result.stage==='verify'&&row.result.sent===true));
+  }
+});
+
+test('core native mining plan checks the stop guard again after native enqueue', async () => {
+  const r=runtime();let queued,failed;
+  r.C.cfg.enabled=true;r.controller.gameplay=(p,fail)=>{queued=p;failed=fail;r.controller.busy=true;};
+  const job=r.C.runPlan({id:'mine.stop',name:'use_tnt',body:{},check:()=>''},()=>r.C.cfg.enabled).catch(e=>e);
+  await flush();r.api.stop();const reason=queued.check();assert.ok(reason,'stopped native job must reject before send');
+  failed(new Error(reason));r.controller.busy=false;await r.clock.advance(25);
+  assert.match((await job).message,/停止|取消|变化/);assert.equal(r.calls('use_tnt').length,0);
+});
+test('core fallback mining plan checks stop guard at core RPC dispatch', async () => {
+  const r=runtime(),blocked=defer();let enabled=true;
+  r.on('query_merchant',()=>blocked.promise);r.on('use_tnt',{result:'success'});
+  const blocker=r.C.rpc('query_merchant',{});await flush();
+  const job=r.C.runPlan({id:'mine.stop',name:'use_tnt',body:{}},()=>enabled).catch(e=>e);
+  await flush();enabled=false;blocked.resolve({result:'success'});await blocker;await flush();
+  const failure=await job;assert.equal(r.calls('use_tnt').length,0);assert.match(failure.message,/停止|取消|变化/);
+});
+test('core native unresolved write quarantine is owner-scoped and shared with daily tasks', async () => {
+  const r=dailyFixture();r.controller.epoch=1;
+  r.controller.gameplay=p=>{p.onSend?.();r.controller.busy=true;};
+  const old=r.C.runPlan({id:'mine.pending',name:'use_tnt',body:{},check:()=>''}).catch(e=>e);
+  await flush();r.controller.epoch++;r.controller.busy=false;await r.clock.advance(100);
+  assert.match((await old).message,/会话|变化/);
+  assert.equal(r.api.runCmd('start_orepacks')?.ok,false,'daily cannot bypass unresolved mining write');
+  r.player.ownId='character-8';r.session.playerId='character-8';
+  assert.equal(r.api.runCmd('start_orepacks'),true);await r.until(()=>r.api.runCmd('orepacks_step').done);
+  r.player.ownId='character-7';r.session.playerId='character-7';
+  assert.equal(r.api.runCmd('start_orepacks')?.ok,false);
+});
+test('daily native unresolved write quarantine also blocks mining but not another owner', async () => {
+  const r=dailyFixture();r.controller.gameplay=p=>{p.onSend();r.controller.busy=true;};
+  r.C.taskRuntime.start('probe',st=>r.C.taskRuntime.plan(st,{id:'daily.pending',name:'take_check_in_reward',body:{}}),{});
+  await flush(80);r.player.ownId='character-8';r.session.playerId='character-8';r.controller.busy=false;await r.clock.advance(100);
+  assert.equal(r.api.start().ok,true);r.api.stop();
+  r.player.ownId='character-7';r.session.playerId='character-7';assert.equal(r.api.start().ok,false);
+});
+
+function caveSelectionFixture({ power = 55000, free = 2, picks = 100, open = [1, 5] } = {}) {
+  const r = dailyFixture(); r.port.battlePoint = () => power; r.C.cfg.spendAllowCaveBuy = false;
+  const info = { dig_count: picks, cave_levels: [12,12,12,12,12], cave_challenge_nums: [free,free,free,free,free], cave_buy_challenge_nums: [3,3,3,3,3] };
+  r.set('query_mining_info', info);
+  // Friday in the fixture clock is server weekday 6 (Sunday = 1).
+  r.set('query_cave_event_config_info', { cave_open_config: Array.from({ length: 7 }, (_, i) => ({ day: i + 1, cave_types: i === 5 ? open : [] })) });
+  const world = { port:r.port, generation:1, now:r.session.now, snapshot:info,
+    consume() { this.snapshot = r.data.get('query_mining_info_ret'); }, result(reply) { assert.equal(reply.result,'success'); },
+    query() { return { id:'fixture.world.query', name:'query_mining_info', body:{}, readonly:true, validate() { world.consume(); } }; } };
+  r.app.miningWorld = world;
+  r.tables.set('cave_event', Array.from({length:60}, (_,i) => ({ ID:i+1, cave_type:Math.floor(i/12)+1, level:i%12+1, pickaxe_count:1, bp_limit:(i%12+1)*10000 })));
+  r.on('solve_cave_event', body => { info.cave_challenge_nums[body.cave_type-1]--; info.dig_count--; r.set('query_mining_info',info); return {...battleFixture,...body}; });
+  return r;
+}
+test('cave selection downshifts unlocked level 12 to highest power-eligible level on actual server weekday', async () => {
+  const r = caveSelectionFixture();
+  await task(r,'daily',{scope:['9']});
+  eq(r.calls('solve_cave_event').map(p=>p.body), [{cave_type:5,cave_lv:5},{cave_type:5,cave_lv:5}]);
+  assert.equal(r.calls('buy_cave_challenge').length,0);
+});
+test('cave selection respects separate configured caps for troll and underground tasks', async () => {
+  const r = caveSelectionFixture({free:1}); r.C.cfg.dailyTrollLevel=3; r.C.cfg.dailyUndergroundLevel=2;
+  await task(r,'daily',{scope:['9','10']});
+  eq(r.calls('solve_cave_event').map(p=>p.body), [{cave_type:5,cave_lv:3},{cave_type:1,cave_lv:2}]);
+});
+test('cave selection skips underpowered types without abandoning another open type', async () => {
+  const r = caveSelectionFixture({free:1,open:[3,4]});
+  r.tables.get('cave_event').forEach(row=>{ if(row.cave_type===3) row.bp_limit=999999; });
+  const out = await task(r,'daily',{scope:['9']});
+  eq(r.calls('solve_cave_event').map(p=>p.body), [{cave_type:4,cave_lv:5}]); assert.equal(out.partial,true);
+});
+test('cave selection never buys attempts without an eligible fight, bag space or durability', async () => {
+  for (const reason of ['power','bag','picks','unknown_power']) {
+    const r = caveSelectionFixture({free:0,power:reason==='power'?0:55000,picks:reason==='picks'?0:100});
+    r.C.cfg.spendAllowCaveBuy=true;
+    if(reason==='unknown_power') r.port.battlePoint=()=>NaN;
+    if(reason==='bag') r.set('query_bag_info',{max_count:4,item_list:[]});
+    await task(r,'daily',{scope:['9']});
+    assert.equal(r.calls('buy_cave_challenge').length,0,reason); assert.equal(r.calls('solve_cave_event').length,0,reason);
+  }
+});
+
+test('cave selection verifies paid attempt debit and exhausts the three-purchase bound', async () => {
+  const r=caveSelectionFixture({free:1,open:[5]}); r.C.cfg.spendAllowCaveBuy=true;
+  r.on('buy_cave_challenge',body=>{
+    const info=r.data.get('query_mining_info_ret'),idx=body.cave_type-1;
+    const price=[20,40,60][3-info.cave_buy_challenge_nums[idx]];
+    info.cave_buy_challenge_nums[idx]--; info.cave_challenge_nums[idx]++;
+    r.resources.set('blood_diamond',r.resources.get('blood_diamond')-price);
+    r.set('query_mining_info',info); return {result:'success',...body};
+  });
+  // Keep the handler bound to the same authoritative snapshot after purchases.
+  r.on('solve_cave_event',body=>{
+    const info=r.data.get('query_mining_info_ret'); info.cave_challenge_nums[body.cave_type-1]--; info.dig_count--;
+    r.set('query_mining_info',info); return {...battleFixture,...body};
+  });
+  await task(r,'daily',{scope:['9']});
+  assert.equal(r.calls('buy_cave_challenge').length,3); assert.equal(r.calls('solve_cave_event').length,4);
+  assert.equal(r.resources.get('blood_diamond'),880);
+});
+
+function voidShopFixture(goods, points=10000) {
+  const r = dailyFixture({resources:{vanity_adventure:points}});
+  r.set('query_vanity_goods',{result:'success',items:goods});
+  r.on('vanity_exchange_goods',body=>{
+    const row=goods.find(row=>row.good_id===body.good_id); row.cur_count+=body.num;
+    r.resources.set('vanity_adventure',r.resources.get('vanity_adventure')-row.price*body.num);
+    r.set('query_vanity_goods',{result:'success',items:goods}); return {result:'success',...body};
+  });
+  return r;
+}
+const shopGood=(id,resourceId,extra={})=>({good_id:id,price:10,max_count:2,cur_count:0,reward_list:[{reward_type:2,param1:resourceId,param2:1}],...extra});
+test('void shop default switches buy ordinary and flash-gold goods but exclude optional gold/purple souls', async () => {
+  const r=voidShopFixture([shopGood(1,97),shopGood(2,96),shopGood(3,95),shopGood(4,30)]);
+  await task(r,'void_exchange');
+  eq(r.calls('vanity_exchange_goods').map(p=>p.body),[{good_id:1,num:2},{good_id:4,num:2}]);
+});
+test('void shop enabled soul switches include their corresponding goods in daily automation', async () => {
+  const r=voidShopFixture([shopGood(1,97),shopGood(2,96),shopGood(3,95),shopGood(4,30)]);
+  r.C.cfg.voidExchangeGoldSoul=true; r.C.cfg.voidExchangePurpleSoul=true;
+  await task(r,'daily',{scope:['dailyVoidExchange']});
+  eq(r.calls('vanity_exchange_goods').map(p=>p.body.good_id),[1,2,3,4]);
+});
+test('void shop gold and purple switches are independent', async () => {
+  for(const gold of [false,true]) {
+    const r=voidShopFixture([shopGood(1,96),shopGood(2,95),shopGood(3,30)]);
+    r.C.cfg.voidExchangeGoldSoul=gold; r.C.cfg.voidExchangePurpleSoul=!gold;
+    await task(r,'void_exchange'); eq(r.calls('vanity_exchange_goods').map(p=>p.body.good_id),[gold?1:2,3]);
+  }
+});
+test('void shop item-form optional souls obey switches while flash-gold and ordinary items remain eligible', async () => {
+  const goods=[1,2,3,4].map(id=>shopGood(id,30,{reward_list:[{reward_type:1,param1:id+100,param2:1}]}));
+  const r=voidShopFixture(goods);
+  r.tables.set('item',[{ID:101,name:'金色灵魂碎片'},{ID:102,name:'紫色灵魂碎片'},{ID:103,name:'闪金灵魂碎片'},{ID:104,name:'普通道具'}]);
+  await task(r,'void_exchange');
+  eq(r.calls('vanity_exchange_goods').map(p=>p.body.good_id),[3,4]);
+});
+test('void shop bounds count by current points, finite stock and native 500 batch cap', async () => {
+  for(const [max,points,expected] of [[0,100,0],[10,35,3],[-1,10000,500]]) {
+    const r=voidShopFixture([shopGood(1,30,{max_count:max})],points);
+    await task(r,'void_exchange');
+    eq(r.calls('vanity_exchange_goods').map(p=>p.body.num),expected?[expected]:[]);
+  }
+});
+test('void shop rejects malformed or duplicate goods before any exchange', async () => {
+  for(const goods of [[shopGood(1,30),shopGood(1,31)],[shopGood(1,30,{reward_list:[]})],[shopGood(1,30,{price:0})],[shopGood(1,30,{reward_list:[{reward_type:2,param1:30,param2:-1}]})]]) {
+    const r=voidShopFixture(goods); await task(r,'void_exchange',{},true);
+    assert.equal(r.calls('vanity_exchange_goods').length,0);
+  }
+});
+test('void shop reuses readback stock and refreshed points before buying the next good', async () => {
+  const goods=[shopGood(1,30),shopGood(2,31),shopGood(3,32)],r=voidShopFixture(goods,35);
+  r.on('vanity_exchange_goods',body=>{
+    const row=goods.find(row=>row.good_id===body.good_id); row.cur_count+=body.num;
+    if(body.good_id===1) goods[1].cur_count=goods[1].max_count;
+    r.resources.set('vanity_adventure',r.resources.get('vanity_adventure')-row.price*body.num);
+    r.set('query_vanity_goods',{result:'success',items:goods}); return {result:'success',...body};
+  });
+  await task(r,'void_exchange'); eq(r.calls('vanity_exchange_goods').map(p=>p.body),[{good_id:1,num:2},{good_id:3,num:1}]);
+});
+test('void shop mixed rewards cannot bypass disabled soul switches', async () => {
+  const r=voidShopFixture([shopGood(1,30,{reward_list:[{reward_type:2,param1:30,param2:1},{reward_type:2,param1:96,param2:1}]})]);
+  await task(r,'void_exchange'); assert.equal(r.calls('vanity_exchange_goods').length,0);
+});
+export function descriptorController(r) {
+  // Execute real native descriptors, not adapter-specific substitute rules. This
+  // models only the controller queue contract; no game server or browser is used.
+  const listeners=new Set(); let sequence=0;
+  r.controller.subscribe=fn=>{listeners.add(fn);return ()=>listeners.delete(fn);};
+  r.controller.gameplay=(p,onFailure)=>{
+    r.controller.busy=true;
+    Promise.resolve().then(async()=>{
+      const error=p.check?.(); if(error) throw new Error(error);
+      p.onSend?.(); const body=await r.port.send(p.name,p.body||{}); p.validate?.(body);
+      for(const read of p.reads||[]) {const body=await r.port.send(read.name,read.body||{});read.validate?.(body);}
+      p.verify?.(); r.controller.gameplayOutcome={id:p.id,sequence:++sequence,body};
+    }).catch(error=>{r.controller.suspended=true;r.controller.message=error.message;onFailure?.(error);})
+      .finally(()=>{r.controller.busy=false;for(const listener of listeners)listener();});
+  };
+}
+test('cave selection runs real challenge descriptors through the native-controller queue contract', async () => {
+  const r=caveSelectionFixture({free:1}); descriptorController(r);
+  await task(r,'daily',{scope:['9']}); eq(r.calls('solve_cave_event').map(p=>p.body),[{cave_type:5,cave_lv:5}]);
+});
+test('void shop native-controller path validates ACK before readback and never replays a mismatched target', async () => {
+  for(const mismatch of [false,true]) {
+    const r=voidShopFixture([shopGood(1,30),shopGood(2,31)]); descriptorController(r);
+    if(mismatch) r.on('vanity_exchange_goods',()=>({result:'success',good_id:99,num:2}));
+    await task(r,'void_exchange',{},mismatch);
+    assert.equal(r.calls('vanity_exchange_goods').length,mismatch?1:2);
+    if(mismatch) {
+      const refused=r.api.runCmd('start_void_exchange');
+      assert.equal(refused?.ok,false);assert.match(refused.err,/虚空兑换回包不一致/);
+    }
+  }
+});
+test('void shop stale stock or currency confirmation stops without replay or later purchases', async () => {
+  for(const stale of ['stock','points']) {
+    const goods=[shopGood(1,30),shopGood(2,31)],r=voidShopFixture(goods);
+    r.on('vanity_exchange_goods',body=>{
+      if(stale!=='stock') {goods[0].cur_count+=body.num;r.set('query_vanity_goods',{result:'success',items:goods});}
+      if(stale!=='points') r.resources.set('vanity_adventure',r.resources.get('vanity_adventure')-20);
+      return {result:'success',...body};
+    });
+    await task(r,'void_exchange',{},true); assert.equal(r.calls('vanity_exchange_goods').length,1,stale);
+  }
+});
+
+test('core native queue ignores unrelated newer read-only outcomes until the matching operation settles', async()=>{
+  const r=dailyFixture();let queued;
+  r.controller.gameplay=p=>{queued=p;r.controller.busy=true;};
+  const job=r.C.runPlan({id:'wanted',name:'use_tnt',body:{},check:()=>''}).catch(e=>e);await flush();
+  r.controller.gameplayOutcome={id:'background.read',sequence:1,body:{result:'success'}};r.controller.busy=false;await r.clock.advance(20);
+  queued.onSend();r.controller.gameplayOutcome={id:'wanted',sequence:2,body:{result:'success'}};await r.clock.advance(20);
+  const result=await job;assert.equal(result.result,'success');
+});
+test('core fallback rechecks native preflight at actual RPC dispatch', async()=>{
+  const r=dailyFixture(),blocked=defer();let allowed=true,sends=0;
+  r.on('collect_dummy',()=>blocked.promise);const blocker=r.C.rpc('collect_dummy',{});await flush();
+  const job=r.C.runPlan({id:'fallback',name:'use_tnt',body:{},check:()=>allowed?'':'报价已变化',onSend:()=>sends++}).catch(e=>e);
+  await flush();allowed=false;blocked.resolve({result:'success'});await blocker;await flush();
+  assert.match((await job).message,/报价已变化/);assert.equal(sends,0);assert.equal(r.calls('use_tnt').length,0);
+});
+test('daily fallback descriptor cannot run onSend or dispatch after queued preflight changed', async()=>{
+  const r=dailyFixture(),blocked=defer();let allowed=true,sends=0;
+  r.on('collect_dummy',()=>blocked.promise);const blocker=r.C.rpc('collect_dummy',{});await flush();
+  r.C.taskRuntime.start('probe',st=>r.C.taskRuntime.plan(st,{id:'fallback',name:'use_tnt',body:{},check:()=>allowed?'':'报价已变化',onSend:()=>sends++}),{});
+  await flush(100);allowed=false;blocked.resolve({result:'success'});await blocker;await r.clock.advance(100);
+  const result=r.C.taskRuntime.step('probe');assert.equal(result.error,true);assert.match(result.message,/报价已变化/);assert.equal(sends,0);assert.equal(r.calls('use_tnt').length,0);
+});
+test('core C.runPlan post-send suspension keeps account quarantined after reconnect clears suspended', async()=>{
+  const r=dailyFixture();
+  r.controller.gameplay=p=>{r.controller.busy=true;p.onSend?.();r.clock.set(()=>{r.controller.busy=false;r.controller.suspended=true;r.controller.message='本次操作结果未确认';},10);};
+  const job=r.C.runPlan({id:'mine.tnt',name:'use_tnt',body:{},check:()=>''}).catch(e=>e);
+  await r.clock.advance(25);
+  const err=await job;
+  assert.match(err.message,/本次操作结果未确认/);
+  assert.ok(r.C.nativeRecoveryRequired());
+  // Clearing native suspended after reconnect must not unlock another write on the same account.
+  r.controller.suspended=false;
+  const retryErr=await r.C.runPlan({id:'mine.tnt.2',name:'use_tnt',body:{},check:()=>''}).catch(e=>e);
+  assert.match(retryErr.message,/本次操作结果未确认/);
+});
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await runTests(tests, 'Creator adapter');

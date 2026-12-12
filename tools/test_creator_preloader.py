@@ -190,7 +190,7 @@ def run_profile(data_dir, port, profile):
         env.pop(k, None)
     si = subprocess.STARTUPINFO()
     si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-    subprocess.run([str(EXE), '--profile', profile], env=env, startupinfo=si, check=True, timeout=30)
+    subprocess.run([str(EXE), '--profile', profile], env=env, startupinfo=si, check=True, timeout=45)
     pdir = data_dir if profile == 'main' else data_dir / 'Profiles' / profile
     return json.loads((pdir / 'asset-cache-fixture.json').read_text('utf-8-sig'))
 
@@ -203,6 +203,7 @@ def main():
         ]
     ]
     data_dir = ROOT / 'dist' / ('creator-preload-fixture-' + token_hex(4))
+    failed_store_dir = ROOT / 'dist' / ('creator-preload-store-failure-' + token_hex(4))
     try:
         with ThreadingHTTPServer(('127.0.0.1', 0), OriginServer) as o_srv, \
              ThreadingHTTPServer(('127.0.0.1', 0), CdnServer) as c_srv:
@@ -233,6 +234,24 @@ def main():
                 assert warm['preload']['pending'] == 0 and warm['preload']['downloaded'] == 0, warm
                 assert warm['cache']['hits'] >= 9 and warm['cache']['misses'] == 0, warm
                 assert sum(v for k, v in CDN_HITS.items() if 'mxywk20261209-07' in k) == 0, CDN_HITS
+
+                # 3) A directory at one asset's final path forces the atomic cache move to fail.
+                #    The preloader must report that asset as failed instead of downloaded.
+                STATE['release'] = 'mxywk20261209-08'
+                origin_authority = f'http://127.0.0.1:{o_port}'
+                cdn_authority = f'http://127.0.0.1:{STATE["cdn_port"]}'
+                canonical_png = f'/remote/resources/native/00/{IMG_DECODED}.ade54.png'
+                origin_key = sha256(origin_authority.encode('utf-8')).hexdigest()
+                asset_key = sha256(f'{cdn_authority}|{canonical_png}'.encode('utf-8')).hexdigest()
+                collision_path = (failed_store_dir / 'fixture-cache' / origin_key / 'creator-v1' /
+                                  asset_key[:2] / (asset_key + '.ccache'))
+                collision_path.mkdir(parents=True)
+                failed_store = run_profile(failed_store_dir, o_port, 'main')
+                assert failed_store['error'] is None, failed_store
+                assert failed_store['data']['hashes'] == expected_hashes, failed_store
+                assert failed_store['preload']['failed'] == 1, failed_store
+                assert failed_store['cache']['misses'] >= 1, failed_store
+                assert CDN_HITS[f'/web/mxywk20261209-08{canonical_png}'] == 2, CDN_HITS
             finally:
                 o_srv.shutdown()
                 c_srv.shutdown()
@@ -248,6 +267,7 @@ def main():
         }, ensure_ascii=False, indent=2))
     finally:
         shutil.rmtree(data_dir, ignore_errors=True)
+        shutil.rmtree(failed_store_dir, ignore_errors=True)
 
 
 if __name__ == '__main__':

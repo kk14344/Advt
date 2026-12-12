@@ -7,16 +7,20 @@
   // Shared by the growth runners. A cancelled write is never retried: its ACK
   // must settle before a replacement task may send another account mutation.
   var pending = Promise.resolve();
-  var lastTasks = {}, nativeUncertain = false, lastLowLoadWriteAt = 0;
-  var reportKeys = { dailyMail: 'mail_enabled', checkin: 'checkin_all', dailyCheckinAll: 'checkin_all', dailyFreePrayer: 'prayer', dailyFreeAlchemy: 'alchemy', prayer: 'prayer', alchemy: 'alchemy', dailyGoldSummon: 'gold_enabled', dailyGiftAll: 'gift_all', dailyVipReward: 'vip_reward', workshop: '2', arena: '5', escort: '7', campaign: 'campaign', expedition: 'expedition', '活跃宝箱预领': 'rewards', dailyGuildBoss: 'guild_boss', dailyVoidChallenge: 'void_challenge', dailyVoidExchange: 'void_exchange', market: 'market_exchange', dailyActivityRewards: 'activity_rewards', dailyIncludeMine: 'include_mine', dailyRefine: 'refine_enabled', dailyRewards: 'rewards' };
+  var lastTasks = {}, nativeUncertain = C.nativeUncertain || (C.nativeUncertain = Object.create(null)), lastLowLoadWriteAt = 0;
+  var reportKeys = { dailyMail: 'mail_enabled', checkin: 'checkin_all', dailyCheckinAll: 'checkin_all', dailyFreePrayer: 'prayer', dailyFreeAlchemy: 'alchemy', prayer: 'prayer', alchemy: 'alchemy', dailyGoldSummon: 'gold_enabled', dailyGiftAll: 'gift_all', dailyVipReward: 'vip_reward', workshop: '2', arena: '5', escort: '7', campaign: 'campaign', expedition: 'expedition', '活跃宝箱预领': 'rewards', dailyGuildBoss: 'guild_boss', dailyVoidChallenge: 'void_challenge', dailyVoidExchange: 'void_exchange', market: 'market_exchange', dailyActivityRewards: 'activity_rewards', dailyMineGuards: 'mine_guards', dailyIncludeMine: 'include_mine', dailyRefine: 'refine_enabled', dailyRewards: 'rewards' };
   function player() { return C.getPlayer(); }
   function port() { var a = C.getApp(); return a && a.liveRoster && a.liveRoster.port || player(); }
   function module(name) { var p = player(); return p && p.module && p.module(name); }
   function now() { var p = port(); return p && p.now ? p.now() : Date.now() / 1000; }
-  function account() { var s = C.getSession(); return String(s && s.playerId || player() && player().ownId || ''); }
+  function account() { var s = C.getSession(), p = player(); return String(p && p.ownId || s && s.playerId || ''); }
+  function server() { var s = C.getSession(); return String(s && s.serverId || ''); }
+  function ownerKey(st) { return JSON.stringify([st ? st.server : server(), st ? st.account : account()]); }
+  function sameOwner(st) { return st.session === C.getSession() && st.player === player() && st.account === account() && st.server === server(); }
+  function markUncertain(st, message) { nativeUncertain[ownerKey(st)] = message; }
   function alive(st) {
-    if (st.cancelled || C.activeTask !== st) throw new Error('任务已取消');
-    if (st.account !== account() || st.day !== Math.floor((now() + 28800) / 86400)) throw new Error('账号或服务器日期已变化，请重新开始');
+    if (st.cancelled || C.activeTask !== st || st.status !== 'running') throw new Error('任务已取消');
+    if (st.account !== account() || st.server !== server() || st.day !== Math.floor((now() + 28800) / 86400)) throw new Error('账号或服务器日期已变化，请重新开始');
     if (st.session !== C.getSession() || st.player !== player()) throw new Error('游戏会话已变化，请重新开始');
     if (C.isInWorld && !C.isInWorld()) throw new Error('连接已中断，请核对状态后重新开始');
   }
@@ -45,17 +49,21 @@
       lastLowLoadWriteAt = Date.now();
     }
   }
-  async function rpc(st, name, body, keys, accepted) {
+  async function rpc(st, name, body, keys, accepted, beforeSend) {
     alive(st); st.operation = name; st.waitState = '等待游戏确认'; st.message = name;
     await paceLowLoadWrite(st, name, /^(query_|check_)/.test(name));
     var prior = pending, release;
     pending = new Promise(function (resolve) { release = resolve; });
     try {
       await prior; alive(st);
-      // Count the mutating request before it is sent so an uncertain outcome
-      // can never be mistaken for a pure read failure.
-      if (!/^(query_|check_)/.test(name)) st.writesTotal = (st.writesTotal || 0) + 1;
-      var r = await C.rpc(name, body || {});
+      // The core has its own queue. Check ownership again at actual dispatch,
+      // not just before enqueueing, and do not count a rejected queue entry.
+      var r = await C.rpc(name, body || {}, function () {
+        alive(st);
+        if (beforeSend) beforeSend();
+        if (!/^(query_|check_)/.test(name)) st.writesTotal = (st.writesTotal || 0) + 1;
+        return true;
+      });
       alive(st);
       assert(r && typeof r === 'object' && !Array.isArray(r), name + ' 回包缺失');
       var reply = name === 'take_fund_profit' ? 'take_carnival_reward_ret' : name + '_ret';
@@ -76,14 +84,135 @@
     if (missing || (names || []).some(function (n) { return !ts[n].rows.length; })) return null;
     return extra ? extra(Type, ts) : new Type(port(), ts);
   }
+  function mysteryKeyExpected(descriptor) {
+    if (!descriptor || descriptor.name !== 'take_carnival_reward') return null;
+    var rewards = descriptor.rewards && descriptor.rewards.expectedBeforeAck;
+    if (!Array.isArray(rewards) || !rewards.some(function (r) { return r && r.id === 1 && r.param1 === 10000048; })) return null;
+    assert(!descriptor.readonly && !descriptor.rewards.expectedAfterAck && descriptor.rewards.sources && descriptor.rewards.sources.length === 1 && descriptor.rewards.sources[0] === 62, '活动转换奖励的确认规则已变化，已在发送前停止');
+    assert(rewards.length <= 512, '活动奖励预览超过原生确认上限，已在发送前停止');
+    var count = 0;
+    rewards.forEach(function (r) {
+      assert(r && Number.isSafeInteger(r.id) && r.id > 0 && Number.isSafeInteger(r.param1) && r.param1 >= 0 && Number.isSafeInteger(r.param2) && r.param2 >= 0, '活动奖励预览数量无效');
+      if (r.id === 1 && r.param1 === 10000048) {
+        assert(r.param2 > 0 && Number.isSafeInteger(count + r.param2), '活动迷之钥匙预览数量无效');
+        count += r.param2;
+      }
+    });
+    return { entries: rewards };
+  }
+  function exactActivityReceipt(expected, receipt) {
+    if (!receipt || receipt.issue || !Array.isArray(receipt.entries) || receipt.entries.length > 512) return false;
+    var totals = Object.create(null);
+    function add(entries, sign, actual) {
+      return entries.every(function (r) {
+        if (!r || !Number.isSafeInteger(r.id) || r.id <= 0 || !Number.isSafeInteger(r.param1) || r.param1 < 0 || !Number.isSafeInteger(r.param2) || r.param2 < 0) return false;
+        var key = r.id + ':' + r.param1, count = r.id === 7 || actual && r.id === 8 ? 1 : r.param2;
+        var total = (totals[key] || 0) + sign * count;
+        if (!Number.isSafeInteger(total)) return false;
+        totals[key] = total; return true;
+      });
+    }
+    return add(expected, 1, false) && add(receipt.entries, -1, true) && Object.keys(totals).every(function (key) { return totals[key] === 0; });
+  }
+  function receiptCanBeScoped(receipt) {
+    if (!receipt || ['beginAction', 'start', 'waitFor', 'apply', 'finish', 'cancel'].some(function (name) { return typeof receipt[name] !== 'function'; })) return false;
+    if (!Object.isExtensible(receipt)) return false;
+    return ['apply', 'waitFor', 'start'].every(function (name) {
+      var own = Object.getOwnPropertyDescriptor(receipt, name);
+      return !own || 'value' in own && (own.configurable || own.writable);
+    });
+  }
+  function scopeMysteryKeyReceipt(receipt, expected, isCurrent) {
+    assert(receiptCanBeScoped(receipt), '活动奖励确认器不支持安全的迷之钥匙收据校验');
+    var names = ['apply', 'waitFor', 'start'], originals = {}, descriptors = {}, wrappers = {}, restored = false, requestSession;
+    names.forEach(function (name) {
+      originals[name] = receipt[name];
+      descriptors[name] = Object.getOwnPropertyDescriptor(receipt, name);
+    });
+    function restore() {
+      if (restored) return;
+      restored = true;
+      names.forEach(function (name) {
+        // Do not overwrite a later native/UI owner of the same method.
+        if (receipt[name] !== wrappers[name]) return;
+        if (descriptors[name]) Object.defineProperty(receipt, name, descriptors[name]);
+        else delete receipt[name];
+      });
+    }
+    wrappers.apply = function (envelope) {
+      if (this !== receipt) return originals.apply.call(this, envelope);
+      if (restored || !isCurrent()) { restore(); return originals.apply.call(receipt, envelope); }
+      var body = envelope && envelope.body, source = body && body.source;
+      if (!envelope || envelope.name !== 'reward_info_list' || (source !== 5 && source !== 62) || !Number.isSafeInteger(envelope.session) || envelope.session <= 0 || requestSession !== undefined && envelope.session !== requestSession || !Array.isArray(body.reward_info_list))
+        return originals.apply.call(receipt, envelope);
+      // Source 5 also carries unrelated rewards. Only the explicit conversion
+      // marker can admit a packet from that source into an activity receipt.
+      if (source === 5 && !body.reward_info_list.some(function (r) { return r && r.param4 === 10000048; }))
+        return originals.apply.call(receipt, envelope);
+      var converted = 0, invalid = body.reward_info_list.length > 512, entries = [];
+      if (!invalid) body.reward_info_list.forEach(function (r) {
+        if (r && r.id === 2 && r.param4 === 10000048) {
+          if (![38, 39, 40].includes(r.param1) || !Number.isSafeInteger(r.param2) || r.param2 <= 0 || !Number.isSafeInteger(converted + r.param2)) invalid = true;
+          else {
+            converted += r.param2;
+            entries.push({ id: 1, param1: 10000048, param2: r.param2 });
+          }
+        } else if (source === 62) {
+          // Keep fixed activity rewards unchanged. A direct mystery-key item
+          // conflicts with the conversion contract rather than filling a gap.
+          if (r && r.id === 1 && r.param1 === 10000048) invalid = true;
+          entries.push(r);
+        } else invalid = true;
+      });
+      if (converted === 0 && !invalid) return originals.apply.call(receipt, envelope);
+      // Only the receipt sees this normalized view; PlayerState still receives
+      // the original converted resources. The native request-session buffer and
+      // exact matcher check fixed rewards plus ALL converted chunks together.
+      // Preserve one entry per original conversion so normalization cannot
+      // collapse packets past the native 512-entry cap.
+      if (invalid) entries.push({ id: 0, param1: 0, param2: 0 });
+      return originals.apply.call(receipt, Object.assign({}, envelope, { body: Object.assign({}, body, { source: 62, reward_info_list: entries }) }));
+    };
+    wrappers.waitFor = function (token, entries, session) {
+      if (this !== receipt) return originals.waitFor.call(this, token, entries, session);
+      if (!isCurrent() || entries !== expected || !Number.isSafeInteger(session) || session <= 0) {
+        restore();
+        return Promise.reject(new Error('活动奖励请求归属已变化，禁止确认或重发'));
+      }
+      requestSession = session;
+      try {
+        // Keep observing through native readback and finish: a duplicate chunk
+        // arriving after the first exact match must not silently disappear.
+        return Promise.resolve(originals.waitFor.call(receipt, token, entries, session)).catch(function (error) { restore(); throw error; });
+      } catch (error) { restore(); throw error; }
+    };
+    wrappers.start = function () {
+      if (this !== receipt) return originals.start.apply(this, arguments);
+      // Both mail.begin and gameplay.beginAction delegate to start. Neither
+      // kind of subsequent receipt may inherit this operation's adapter.
+      restore();
+      return originals.start.apply(receipt, arguments);
+    };
+    try {
+      names.forEach(function (name) {
+        var installed = descriptors[name] ? Object.assign({}, descriptors[name], { value: wrappers[name] }) : { configurable: true, enumerable: false, writable: true, value: wrappers[name] };
+        Object.defineProperty(receipt, name, installed);
+      });
+    } catch (error) { restore(); throw new Error('无法安全接入活动奖励确认器'); }
+    return restore;
+  }
   async function plan(st, p) {
     alive(st); assert(p && p.name, '规则计划缺失');
     if (p.check) { var error = p.check(); assert(!error, error); }
     // Execute through the native controller when its asynchronous completion
     // adapter is installed. Otherwise preserve the descriptor's full lifecycle.
     var controller = C.getApp() && C.getApp().liveRoster;
+    var mysteryConversion = mysteryKeyExpected(p);
+    if (mysteryConversion) {
+      assert(controller && typeof controller.gameplay === 'function' && receiptCanBeScoped(controller.port && controller.port.mailRewards), '该活动奖励需要原生奖励确认器，已在发送前停止');
+    }
     if (controller && typeof controller.gameplay === 'function') {
-      return controllerAction(st, function () { controller.gameplay(p); }, 'gameplayOutcome', p);
+      return controllerAction(st, function (guarded, onFailure) { return controller.gameplay(guarded, onFailure); }, 'gameplayOutcome', p);
     }
     if (typeof C.runRules === 'function') {
       var prior = pending, release;
@@ -91,8 +220,10 @@
       try { await prior; alive(st); st.operation = p.name; var result = await C.runRules(p); alive(st); st.actions++; return result; }
       finally { release(); }
     }
-    if (p.onSend) p.onSend();
-    var r = await rpc(st, p.name, p.body, null, p.name === 'query_expedition' ? ['success', 'season_not_open'] : p.readonly ? ['success'] : ['success', 'failure', 'battle_failure']);
+    var r = await rpc(st, p.name, p.body, null, p.name === 'query_expedition' ? ['success', 'season_not_open'] : p.readonly ? ['success'] : ['success', 'failure', 'battle_failure'], function () {
+      var error = p.check && p.check(); assert(!error, error);
+      if (p.onSend) p.onSend();
+    });
     if (p.validate) p.validate(r);
     assert(p.readonly || r.result === 'success' || r.result === 'failure' && p.name === 'challenge_arena_rival' || r.result === 'battle_failure' && ['vanity_challenge', 'solve_adventure_event'].indexOf(p.name) >= 0, p.name + ': ' + r.result);
     var reads = p.reads || [];
@@ -104,71 +235,149 @@
   async function controllerAction(st, invoke, outcomeKey, descriptor) {
     var prior = pending, release, controller = C.getApp().liveRoster;
     pending = new Promise(function (resolve) { release = resolve; });
-    var waitResolve = null, waitTimer = 0, unsubscribe = null;
+    var waitResolve = null, waitTimer = 0, unsubscribe = null, sent = false, failure = null, restoreReceipt = null, scopedReceipts = null;
+    var mutating = !descriptor || !descriptor.readonly, stage = 'queued';
+    function wake() {
+      if (!waitResolve) return;
+      var resolve = waitResolve; waitResolve = null;
+      if (waitTimer) { clearTimeout(waitTimer); waitTimer = 0; }
+      resolve();
+    }
     try {
       await prior; alive(st);
       assert(!controller.busy && !controller.readOnlyBusy && !controller.suspended && !controller.needsRefresh, '原生控制器忙或需要恢复同步');
-      var before = controller[outcomeKey], beforeSeq = Number(before && before.sequence) || 0, deadline = Date.now() + 60000, bloodBefore = resource(2), matched = null;
+      var before = controller[outcomeKey], beforeSeq = Number(before && before.sequence) || 0, deadline = Date.now() + 60000, bloodBefore = resource(2), matched = null, epoch = controller.epoch;
       function captureOutcome() {
         var o = controller[outcomeKey];
         if (o && o !== before && (Number(o.sequence) || 0) > beforeSeq && (!descriptor || o.id === descriptor.id)) matched = o;
       }
       if (descriptor && descriptor.check) { var error = descriptor.check(); assert(!error, error); }
       st.operation = descriptor && descriptor.name || outcomeKey; st.waitState = '等待游戏确认';
-      await paceLowLoadWrite(st, st.operation, !!(descriptor && descriptor.readonly));
+      await paceLowLoadWrite(st, st.operation, !mutating);
       alive(st);
-      if (C.audit) C.audit('out', st.operation, descriptor && descriptor.body || {});
       if (typeof controller.subscribe === 'function') {
-        var subscription = controller.subscribe(function () {
-          captureOutcome();
-          if (!waitResolve) return;
-          var resolve = waitResolve; waitResolve = null;
-          if (waitTimer) { clearTimeout(waitTimer); waitTimer = 0; }
-          resolve();
-        });
+        var subscription = controller.subscribe(function () { captureOutcome(); wake(); });
         unsubscribe = typeof subscription === 'function' ? subscription : subscription && typeof subscription.unsubscribe === 'function' ? subscription.unsubscribe.bind(subscription) : null;
       }
-      if (!descriptor || !descriptor.readonly) st.writesTotal++;
-      var returned = invoke();
+      function onSend() {
+        // Native gameplay may queue asynchronously after our first check. Never
+        // send an obsolete task, and preserve the original descriptor lifecycle.
+        alive(st);
+        assert(!sent, '原生操作重复发送，已阻止');
+        if (descriptor && descriptor.onSend) descriptor.onSend.call(descriptor);
+        alive(st);
+        var keyReward = mysteryKeyExpected(descriptor);
+        if (keyReward) {
+          var receipts = controller.port && controller.port.mailRewards;
+          assert(C.getApp() && C.getApp().liveRoster === controller && controller.epoch === epoch && receiptCanBeScoped(receipts), '活动奖励确认器已变化，已在发送前停止');
+          scopedReceipts = receipts;
+          restoreReceipt = scopeMysteryKeyReceipt(receipts, keyReward.entries, function () {
+            return sameOwner(st) && C.getApp() && C.getApp().liveRoster === controller && controller.epoch === epoch && controller.port && controller.port.mailRewards === receipts;
+          });
+        }
+        sent = true; stage = 'sent';
+        if (mutating) st.writesTotal++;
+        if (C.audit) C.audit('out', st.operation, descriptor && descriptor.body || {});
+      }
+      var guarded = descriptor && Object.assign({}, descriptor, {
+        check: function () {
+          try { alive(st); } catch (e) { return e.message; }
+          return descriptor.check ? descriptor.check.call(descriptor) : '';
+        },
+        onSend: onSend,
+        validate: function (reply) {
+          stage = 'ack';
+          if (C.audit) C.audit('ack', st.operation, descriptor.body || {}, { result: reply && reply.result });
+          if (descriptor.validate) descriptor.validate.call(descriptor, reply);
+        },
+        verify: function (reply) {
+          stage = 'verify';
+          if (descriptor.verify) descriptor.verify.call(descriptor, reply);
+        }
+      });
+      // Dedicated native actions do not expose an onSend hook; conservatively
+      // treat their invocation as a dispatch attempt, never as a safe retry.
+      if (!descriptor) onSend();
+      var returned = invoke(guarded, function (e) {
+        failure = e || new Error(controller.message || '原生操作失败');
+        wake();
+      });
       if (returned && typeof returned.then === 'function') await returned;
-      // Keep ownership until the native queue drains, even when cancellation is
-      // requested while a write/receipt is in flight.
+      // Cancellation alone must not release a sent write. Account/session
+      // replacement is different: retain an owner-scoped unresolved-write lock
+      // while allowing another character to use its own controller safely.
       while (Date.now() < deadline) {
+        if (!sameOwner(st) || !C.getApp() || C.getApp().liveRoster !== controller || controller.epoch !== epoch || scopedReceipts && (!controller.port || controller.port.mailRewards !== scopedReceipts)) {
+          if (sent && mutating) markUncertain(st, '旧会话的原生操作结果未确认，请重新加载客户端');
+          throw new Error('账号或游戏会话已变化，丢弃旧规则结果');
+        }
         captureOutcome();
-        var observed = matched;
-        if (!controller.busy && !controller.readOnlyBusy && observed && observed !== before && (!before || observed.sequence !== before.sequence)) break;
-        if (controller.suspended || controller.needsRefresh) throw new Error(controller.message || '原生操作需要恢复同步');
+        if (!controller.busy && !controller.readOnlyBusy && failure) {
+          if (sent && mutating) {
+            if (typeof failure === 'object' && failure !== null) failure.uncertain = true;
+            markUncertain(st, String(failure && failure.message || failure));
+          }
+          throw failure;
+        }
+        if (!controller.busy && !controller.readOnlyBusy && matched) break;
+        if (controller.suspended || controller.needsRefresh) {
+          var suspendError = new Error(controller.message || '原生操作需要恢复同步');
+          if (sent && mutating) {
+            suspendError.uncertain = true;
+            markUncertain(st, suspendError.message);
+          }
+          throw suspendError;
+        }
         await new Promise(function (resolve) {
           waitResolve = resolve;
           waitTimer = setTimeout(function () { waitResolve = null; waitTimer = 0; resolve(); }, 8);
         });
       }
-      if (Date.now() >= deadline) { nativeUncertain = true; throw new Error('原生控制器超时，禁止自动重发；请重新加载客户端'); }
-      var outcome = matched || controller[outcomeKey];
+      if (Date.now() >= deadline) {
+        var timeout = new Error('原生控制器超时，禁止自动重发；请重新加载客户端');
+        timeout.uncertain = true;
+        if (sent && mutating) markUncertain(st, timeout.message);
+        throw timeout;
+      }
+      var outcome = matched;
       assert(outcome && outcome !== before && (!before || outcome.sequence !== before.sequence), controller.message || '原生操作未确认');
       var r = outcome.body || outcome;
+      stage = 'outcome';
+      // A cancelled task must still quarantine a bad receipt from its sent
+      // write before cancellation can skip the local completion lifecycle.
+      if (outcome.receipt && outcome.receipt.issue) {
+        if (C.audit) C.audit('in', st.operation, {}, { result: r.result, receiptUnconfirmed: true });
+        var receiptError = new Error(outcome.receipt.issue);
+        receiptError.outcome = outcome; receiptError.uncertain = true;
+        if (sent && mutating && scopedReceipts) markUncertain(st, receiptError.message);
+        throw receiptError;
+      }
+      if (scopedReceipts && !exactActivityReceipt(descriptor.rewards.expectedBeforeAck, outcome.receipt)) {
+        var mismatch = new Error('活动奖励最终收据与预览不一致，禁止重发；请重新加载客户端后核对');
+        mismatch.outcome = outcome; mismatch.uncertain = true;
+        if (sent && mutating) markUncertain(st, mismatch.message);
+        throw mismatch;
+      }
       alive(st);
+      assert(r.result === undefined || r.result === 'success' || r.result === 'season_not_open' && descriptor && descriptor.name === 'query_expedition' || r.result === 'failure' && descriptor && descriptor.name === 'challenge_arena_rival' || r.result === 'battle_failure' && descriptor && ['vanity_challenge', 'solve_adventure_event'].indexOf(descriptor.name) >= 0, '原生操作失败：' + r.result);
       if (descriptor) {
         assert(outcome.id === descriptor.id, '原生规则回包 ID 不一致');
         if (descriptor.finish) descriptor.finish(r);
       }
       alive(st);
-      if (outcome.receipt && outcome.receipt.issue) {
-        if (C.audit) C.audit('in', st.operation, {}, { result: r.result, receiptUnconfirmed: true });
-        var receiptError = new Error(outcome.receipt.issue);
-        receiptError.outcome = outcome;
-        throw receiptError;
-      }
-      assert(r.result === undefined || r.result === 'success' || r.result === 'season_not_open' && descriptor && descriptor.name === 'query_expedition' || r.result === 'failure' && descriptor && descriptor.name === 'challenge_arena_rival' || r.result === 'battle_failure' && descriptor && ['vanity_challenge', 'solve_adventure_event'].indexOf(descriptor.name) >= 0, '原生操作失败：' + r.result);
       if (C.audit) C.audit('in', st.operation, descriptor && descriptor.body || {}, r);
       var spent = bloodBefore - resource(2);
       if (C.spend && Number.isFinite(spent) && spent > 0 && !(C.hasGameplayObserver && C.hasGameplayObserver())) ['day', 'session', 'total'].forEach(function (key) { C.spend[key] = (C.spend[key] || 0) + spent; });
       if (typeof C.dismissBlockingPopups === 'function') C.dismissBlockingPopups();
       st.actions++; st.waitState = ''; return r;
+    } catch (e) {
+      if (C.audit) C.audit('error', st.operation || outcomeKey, descriptor && descriptor.body || {}, { message: String(e && e.message || e), stage: stage, sent: sent });
+      throw e;
     } finally {
       if (typeof unsubscribe === 'function') unsubscribe();
       if (waitTimer) clearTimeout(waitTimer);
       waitResolve = null;
+      if (typeof restoreReceipt === 'function') restoreReceipt();
       release();
     }
   }
@@ -181,7 +390,7 @@
   // The keyword list only covers transport/session faults, which invalidate
   // every later request regardless of what was already sent.
   function isRecoverableFailure(st, e) {
-    if (!e || e.skip || e.rejected || e.uncertain || nativeUncertain || C.planUncertain) return false;
+    if (!e || e.skip || e.rejected || e.uncertain || nativeUncertain[ownerKey(st)] || C.planUncertain) return false;
     if (/time_limit|正在保存|原生控制器|会话已|账号或|连接已|登录|等待登录/.test(String(e.message || e))) return false;
     return st.writesAtStepStart === st.writesTotal;
   }
@@ -205,12 +414,13 @@
   }
   function skip(message) { var e = new Error(message); e.skip = true; throw e; }
   function start(kind, runner, payload) {
-    if (C.pvpTaskActive || nativeUncertain) return false;
+    if (C.pvpTaskActive) throw new Error('PvP 任务正在运行，请先停止');
+    if (nativeUncertain[ownerKey()]) throw new Error(nativeUncertain[ownerKey()]);
     var controller = C.getApp() && C.getApp().liveRoster;
-    if (controller && (controller.suspended || controller.needsRefresh)) return false;
+    if (controller && (controller.suspended || controller.needsRefresh)) throw new Error(controller.message || '原生操作结果未确认，请重新加载客户端后核对状态');
     if (C.activeTask && C.activeTask.status === 'running') { C.activeTask.cancelled = true; lastTasks[C.activeTask.kind] = C.activeTask; }
     var st = { kind: kind, runner: runner, promise: null, status: 'running', result: null, cancelled: false,
-      account: account(), session: C.getSession(), player: player(), day: Math.floor((now() + 28800) / 86400), message: '准备任务', actions: 0, notes: [],
+      account: account(), server: server(), session: C.getSession(), player: player(), day: Math.floor((now() + 28800) / 86400), message: '准备任务', actions: 0, notes: [],
       writesTotal: 0, harvest: {}, dailyReport: { account: account(), day: Math.floor((now() + 28800) / 86400), items: [], rows: [] } };
     C.activeTask = st;
     if (kind === 'daily') C.dailyReview = st.dailyReport;
@@ -219,7 +429,7 @@
       while (C.miningRuntime && C.miningRuntime.pending) await wait(st, '等待矿区在途操作结算', 0.15);
       var app = C.getApp();
       if (app && typeof app.nativeRosterContext === 'function') { st.context = await app.nativeRosterContext(); alive(st); }
-      var required = kind === 'daily' ? ['liveness', 'liveness_value_reward', 'tramcar', 'tramcar_buy_escort', 'tramcar_buy_rob', 'mining_quarry', 'cave_event', 'vanity_maze', 'vanity_pay', 'pvp_ladder_grouping', 'pvp_ladder_num', 'carnival_token', 'mercenary_exchange', 'resource', 'event', 'rune', 'rune_draw', 'rune_bag_buy', 'rune_exp'] : kind === 'rune' ? ['rune', 'rune_draw', 'rune_bag_buy', 'rune_exp'] : kind === 'mine' ? ['cultivation', 'mine'] : kind === 'destiny' ? ['weapon_star_upgrade'] : kind === 'workshop' ? ['mining_quarry'] : kind === 'push' ? ['adventure_maze', 'adventure_income', 'area_info', 'adventure_event', 'event'] : [];
+      var required = kind === 'daily' ? ['liveness', 'liveness_value_reward', 'tramcar', 'tramcar_buy_escort', 'tramcar_buy_rob', 'cultivation', 'mine', 'mining_quarry', 'cave_event', 'vanity_maze', 'vanity_pay', 'pvp_ladder_grouping', 'pvp_ladder_num', 'carnival_token', 'mercenary_exchange', 'resource', 'item', 'event', 'rune', 'rune_draw', 'rune_bag_buy', 'rune_exp'] : kind === 'void_exchange' ? ['item'] : kind === 'rune' ? ['rune', 'rune_draw', 'rune_bag_buy', 'rune_exp'] : kind === 'mine' ? ['cultivation', 'mine'] : kind === 'destiny' ? ['weapon_star_upgrade'] : kind === 'workshop' ? ['mining_quarry'] : kind === 'push' ? ['adventure_maze', 'adventure_income', 'area_info', 'adventure_event', 'event'] : [];
       var until = Date.now() + 4000;
       if (C.getTable) {
         required.forEach(function (name) { C.getTable(name); });
@@ -293,6 +503,52 @@
     resource: resource, now: now, account: account, assert: assert, echo: echo, note: note, skip: skip,
     start: start, step: step, register: register, port: port, wait: wait, bagSpace: bagSpace, controllerAction: controllerAction };
 
+  // Only refill after a real shortage. Every item use is acknowledged and read
+  // back before another use; a stacked item may be used again only after count-1.
+  async function refillPicks(st, info, needed, label) {
+    var cfg = C.cfg || {}, allStarted = false;
+    assert(Number.isSafeInteger(needed) && needed >= 0, label + '矿镐需求无效');
+    for (var uses = 0; uses < 10000; uses++) {
+      var before = info.dig_count, cap = info.dig_max_count;
+      assert(Number.isSafeInteger(before) && before >= 0 && (cap == null || Number.isSafeInteger(cap) && cap >= 0), label + '矿镐状态无效');
+      if (before >= needed && !allStarted) return info;
+      if (cap != null && before >= cap) {
+        if (before >= needed) return info;
+        skip(label + '矿镐需求超过当前上限');
+      }
+      if (cap != null && needed > cap) skip(label + '矿镐需求超过当前上限');
+      var bag = cfg.autoUseEarthHeart ? await rpc(st, 'query_bag_info', {}) : null;
+      if (bag) assert(Array.isArray(bag.item_list), label + '背包状态缺失');
+      var heart = bag && bag.item_list.find(function (item) { return Number(item.template_id) === 6000005; });
+      if (heart) {
+        var id = heart.item_id, count = heart.count == null ? 1 : heart.count;
+        assert(Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(count) && count > 0
+          && bag.item_list.filter(function (item) { return item.item_id === id; }).length === 1, '大地之心库存状态无效');
+        await rpc(st, 'use_item', { item_id: id }, ['item_id']);
+        var updated = await rpc(st, 'query_bag_info', {});
+        assert(Array.isArray(updated.item_list), '大地之心使用后背包未同步');
+        var matches = updated.item_list.filter(function (item) { return item.item_id === id; }), remaining = matches[0];
+        assert(matches.length <= 1 && (!remaining || remaining.template_id === heart.template_id)
+          && (remaining ? (remaining.count == null ? 1 : remaining.count) : 0) === count - 1, '大地之心使用后库存扣除未同步，禁止重复使用');
+        allStarted = cfg.earthUseAll === true;
+      } else {
+        if (before >= needed) return info;
+        if (!cfg.autoUseMiningBag) skip(label + '矿镐不足，自动补充道具已耗尽或关闭');
+        await rpc(st, 'query_resource_list', {});
+        var stock = resource(29);
+        assert(Number.isSafeInteger(stock) && stock >= 0, '矿工包库存状态无效');
+        var packs = Math.min(5, stock, Math.ceil((needed - before) / 5));
+        if (!packs) skip(label + '矿镐不足，自动补充道具已耗尽或关闭');
+        await rpc(st, 'use_mining_tool', { resource_id: 29, num: packs }, ['resource_id', 'num']);
+        await rpc(st, 'query_resource_list', {});
+        assert(resource(29) === stock - packs, '矿工包扣除未同步，禁止重复使用');
+      }
+      info = await rpc(st, 'query_mining_info', {});
+      assert(Number.isSafeInteger(info.dig_count) && info.dig_count > before
+        && (info.dig_max_count == null || Number.isSafeInteger(info.dig_max_count) && info.dig_max_count >= info.dig_count), label + '补充后矿镐次数没有有效增加');
+    }
+    throw new Error('补充操作达到安全上限，已停止');
+  }
   async function workshop(st, p) {
     var mode = p.mode || 'collect'; assert(['both', 'collect', 'produce'].indexOf(mode) >= 0, '工坊模式无效');
     async function queueSnapshot() {
@@ -322,36 +578,9 @@
       if (!(resource(28) >= Number(project.tnt_count || 0) + Number(cfg.reserveTnt || 0))) skip('工坊雷管不足');
       var requiredPicks = Number(project.dig_count || 0);
       assert(Number.isSafeInteger(requiredPicks) && requiredPicks >= 0, '工坊矿镐需求无效');
-      if (info.dig_max_count !== undefined && info.dig_max_count !== null) {
-        assert(Number.isSafeInteger(info.dig_max_count) && info.dig_max_count >= info.dig_count, '工坊矿镐上限状态无效');
-        if (requiredPicks > info.dig_max_count) skip('工坊矿镐需求超过当前上限');
-      }
-      while (Number(info.dig_count) < requiredPicks) {
-        var beforePicks = Number(info.dig_count), bag = null;
-        if (cfg.autoUseEarthHeart) {
-          bag = await rpc(st, 'query_bag_info', {});
-          assert(Array.isArray(bag.item_list), '工坊背包状态缺失');
-        }
-        var heart = bag && bag.item_list.find(function (item) { return Number(item.template_id) === 6000005 && Number(item.count == null ? 1 : item.count) > 0; });
-        if (heart) {
-          assert(Number.isSafeInteger(heart.item_id) && heart.item_id > 0, '大地之心物品编号无效');
-          await rpc(st, 'use_item', { item_id: heart.item_id }, ['item_id']);
-          await rpc(st, 'query_bag_info', {});
-        } else if (cfg.autoUseMiningBag) {
-          await rpc(st, 'query_resource_list', {});
-          var availablePacks = Math.max(0, Math.floor(resource(29)));
-          var packs = Math.min(5, availablePacks, Math.ceil((requiredPicks - beforePicks) / 5));
-          if (!packs) skip('工坊矿镐不足，自动补充道具已耗尽或关闭');
-          await rpc(st, 'use_mining_tool', { resource_id: 29, num: packs }, ['resource_id', 'num']);
-          await rpc(st, 'query_resource_list', {});
-        } else skip('工坊矿镐不足，自动补充已关闭');
-        info = await queueSnapshot();
-        var refreshedMaxPicks = info.dig_max_count;
-        assert(refreshedMaxPicks === undefined || refreshedMaxPicks === null
-          || Number.isSafeInteger(refreshedMaxPicks) && refreshedMaxPicks >= info.dig_count, '工坊补充后矿镐上限状态无效');
-        assert(Number.isSafeInteger(info.dig_count) && info.dig_count > beforePicks && info.dig_count >= 0
-          && (refreshedMaxPicks === undefined || refreshedMaxPicks === null || info.dig_count <= refreshedMaxPicks), '工坊补充后矿镐次数没有有效增加');
-      }
+      info = await refillPicks(st, info, requiredPicks, '工坊');
+      if (info.project_list === undefined && Number.isSafeInteger(info.project_max_count)) info = Object.assign({}, info, {project_list: []});
+      assert(Array.isArray(info.project_list) && info.project_list.length === n, '工坊补充期间队列已变化');
       var oldQueue = info.project_list.slice();
       await rpc(st, 'add_mining_project', { id: Number(project.ID) }, ['id']);
       var next = await queueSnapshot();
@@ -478,22 +707,33 @@
   async function escortRob(st) {
     var rules = rule('EscortRules', ['tramcar', 'tramcar_buy_escort', 'tramcar_buy_rob']); if (!rules) skip('矿车拦截规则未加载');
     await plan(st, rules.query());
-    var attempted = new Set();
+    var attempted = new Set(), paidRefreshes = 0, freeRefreshed = false;
     for (var n = 0; n < 30; n++) {
       var info = module('query_escort_info_ret'), times = module('query_escort_times_ret'), targets = module('query_rob_target_list_ret');
       assert(info && info.escort_info && times && times.escort_times && targets && Array.isArray(targets.rob_target_list), '矿车拦截快照缺失');
       if (times.escort_times.remain_rob <= 0) return;
-      var choices = targets.rob_target_list.filter(function (v) { return !attempted.has(v.user_id) && v.escort_end_time > now() && v.tramcar_id >= 3; }).sort(function (a, b) { return b.tramcar_id - a.tramcar_id || Number(a.battle_point) - Number(b.battle_point); });
+      function tripKey(v) { return JSON.stringify([v.user_id, v.escort_beg_time, v.escort_end_time]); }
+      var choices = targets.rob_target_list.filter(function (v) { return v.user_id !== st.account && !attempted.has(tripKey(v)) && v.escort_end_time > now() && v.tramcar_id >= 3; }).sort(function (a, b) { return b.tramcar_id - a.tramcar_id || Number(a.battle_point) - Number(b.battle_point); });
       var picked = null;
       for (var i = 0; i < choices.length; i++) { var attempt; try { attempt = rules.rob(choices[i]); } catch (_) { continue; } if (!attempt.check || !attempt.check()) { picked = attempt; break; } }
       if (!picked) {
-        if (info.escort_info.refresh_rob_target_time > now()) { note(st, '矿车拦截等待免费刷新'); return; }
-        await plan(st, rules.refreshTargets(false));
-        if (n > 0) { note(st, '当前没有符合条件的矿车'); return; }
+        var paid = info.escort_info.refresh_rob_target_time > now(), cost = paid ? 200 : 0;
+        if (paid && (C.cfg || {}).cartPaidTargetRefresh !== true) { note(st, '矿车拦截等待免费刷新'); return; }
+        if (paid && paidRefreshes >= 3 || !paid && freeRefreshed) { note(st, '当前没有符合条件的矿车，已达本轮刷新上限'); return; }
+        await rpc(st, 'query_resource_list', {});
+        var blood = resource(2), remainingBeforeRefresh = times.escort_times.remain_rob;
+        if (!(blood >= cost && campaignBudget() >= cost)) { note(st, '矿车目标刷新血钻或预算不足'); return; }
+        await plan(st, rules.refreshTargets(paid));
+        await rpc(st, 'query_resource_list', {});
+        assert(resource(2) === blood - cost, '矿车目标刷新血钻扣除未同步，禁止重复刷新');
+        var refreshedTimes = module('query_escort_times_ret');
+        assert(refreshedTimes && refreshedTimes.escort_times && refreshedTimes.escort_times.remain_rob === remainingBeforeRefresh, '矿车目标刷新后拦截次数异常');
+        if (paid) paidRefreshes++; else freeRefreshed = true;
         continue;
       }
       var before = times.escort_times.remain_rob;
-      attempted.add(picked.body.target_user_id);
+      var pickedTarget = choices.find(function (v) { return v.user_id === picked.body.target_user_id; });
+      attempted.add(tripKey(pickedTarget));
       try { await plan(st, picked); }
       catch (error) {
         // A rejected target has no reward. Only continue after a matched reply
@@ -510,30 +750,79 @@
         if (body.result === 'no_rob_times' && count === 0) { note(st, '今天的矿车拦截次数已用完'); return; }
         throw error;
       }
-      var next = await rpc(st, 'query_escort_times', {}); assert(next.escort_times && next.escort_times.remain_rob < before, '矿车拦截次数未同步');
+      var next = await rpc(st, 'query_escort_times', {}); assert(next.escort_times && next.escort_times.remain_rob === before - 1, '矿车拦截次数未同步');
     }
     note(st, '矿车拦截达到本轮上限');
   }
-  async function mine(st) {
-    var info = await rpc(st, 'query_mine_info', {});
-    var rewards = await rpc(st, 'query_all_mine_rewards', {}), cultivation = await rpc(st, 'query_cultivation_info', {});
-    await rpc(st, 'query_resource_list', {}); await rpc(st, 'query_troop_info', {});
-    assert(Array.isArray(info.mine_info_list) && info.mine_info_list.length === 3 && Array.isArray(rewards.all_mine_rewards) && Array.isArray(cultivation.cultivation_states) && cultivation.cultivation_states.length === 6, '矿山或研究快照不完整');
-    var shortages = {}, cfg = C.cfg || {}, mask = Number(cfg.mineResearchMask);
-    if (!(mask >= 0)) { var legacy = Number(cfg.mineResearch || 0), kind = Math.floor(legacy / 10), branch = legacy % 10; mask = kind >= 1 && kind <= 6 && branch >= 1 && branch <= 2 ? 1 << ((kind - 1) * 2 + branch - 1) : 4095; }
-    function computeShortages(snapshot) {
-      var next = {};
-      cultivation.cultivation_states.forEach(function (r, i) {
-        ['coefficient1', 'coefficient2'].forEach(function (key, b) {
-          if (!(mask & (1 << (i * 2 + b)))) return;
-          var conf = rows('cultivation').find(function (c) { return Number(c.cultivation_type) === i + 1 && Number(c.level) === Number(r[key] || 0) + 1; });
-          if (!conf) return;
-          var ids = String(conf.resource_ids || '').split('|').map(Number), nums = String(conf.cost_nums || '').split('|').map(Number);
-          assert(ids.length === nums.length && ids.every(function (id, j) { return id > 0 && nums[j] > 0; }), '研究材料配置无效');
-          ids.forEach(function (id, j) { next[id] = (next[id] || 0) + nums[j]; });
-        });
+  function researchMask() {
+    var cfg = C.cfg || {}, mask = Number(cfg.mineResearchMask);
+    if (!(mask >= 0)) {
+      var legacy = Number(cfg.mineResearch || 0), kind = Math.floor(legacy / 10), branch = legacy % 10;
+      mask = kind >= 1 && kind <= 6 && branch >= 1 && branch <= 2 ? 1 << ((kind - 1) * 2 + branch - 1) : 4095;
+    }
+    assert(Number.isSafeInteger(mask) && mask >= 0 && mask <= 4095, '矿山研究选择无效');
+    return mask;
+  }
+  function researchShortages(cultivation, mask) {
+    if (mask === 0) return {};
+    assert(cultivation && Array.isArray(cultivation.cultivation_states) && cultivation.cultivation_states.length === 6, '研究快照不完整');
+    var gaps = {};
+    cultivation.cultivation_states.forEach(function (state, i) {
+      ['coefficient1', 'coefficient2'].forEach(function (key, branch) {
+        if (!(mask & (1 << (i * 2 + branch)))) return;
+        assert(Number.isSafeInteger(state[key]) && state[key] >= 0, '研究进度无效');
+        var conf = rows('cultivation').find(function (row) { return Number(row.cultivation_type) === i + 1 && Number(row.level) === state[key] + 1; });
+        if (!conf) return;
+        var ids = String(conf.resource_ids || '').split('|').map(Number), nums = String(conf.cost_nums || '').split('|').map(Number);
+        assert(ids.length === nums.length && ids.every(function (id, j) { return Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(nums[j]) && nums[j] > 0; }), '研究材料配置无效');
+        ids.forEach(function (id, j) { gaps[id] = (gaps[id] || 0) + nums[j]; assert(Number.isSafeInteger(gaps[id]), '研究材料需求超出范围'); });
       });
-      Object.keys(next).forEach(function (id) { next[id] = Math.max(0, next[id] - resource(Number(id))); });
+    });
+    Object.keys(gaps).forEach(function (id) { var have = resource(Number(id)); assert(Number.isSafeInteger(have) && have >= 0, '研究材料库存未同步'); gaps[id] = Math.max(0, gaps[id] - have); });
+    return gaps;
+  }
+  async function mineGuards(st) {
+    var mask = researchMask(); if (!mask) return;
+    var rules = rule('MineRules', ['mine', 'cultivation'], function (Type, tables) { return new Type(port(), st.context && st.context.rules || {}, tables); });
+    if (!rules) skip('矿山护卫规则或研究配置未加载');
+    await rpc(st, 'query_cultivation_info', {}); await rpc(st, 'query_all_mine_rewards', {});
+    await rpc(st, 'query_mine_times', {}); await rpc(st, 'query_mine_rob_target_list', {}); await rpc(st, 'query_resource_list', {});
+    var attempted = new Set();
+    function targetKey(target) { return JSON.stringify([target.user_id, target.mine_index, target.beg_time]); }
+    for (var round = 0; round < 30; round++) {
+      var left = rules.times().remain_rob;
+      if (!left) return;
+      var gaps = researchShortages(module('query_cultivation_info_ret'), mask);
+      if (!Object.keys(gaps).some(function (id) { return gaps[id] > 0; })) return;
+      var choices = rules.targets().filter(function (target) {
+        return target.user_id !== st.account && !attempted.has(targetKey(target)) && target.end_time > now()
+          && target.beg_time + target.guard_time <= now() && target.be_robbed_times < 3;
+      }).map(function (target) {
+        var score = rules.rewards(target.mine_index, target.mine_level).entries.reduce(function (sum, entry) {
+          var gap = gaps[entry.param1] || 0;
+          return sum + (gap > 0 ? Math.min(entry.param2, gap) / gap : 0);
+        }, 0);
+        return { target: target, score: score };
+      }).filter(function (choice) { return choice.score > 0; }).sort(function (a, b) { return b.score - a.score || a.target.battle_point - b.target.battle_point; });
+      if (!choices.length) { note(st, '没有符合研究缺料的可挑战矿山护卫，本轮不购买或刷新次数'); return; }
+      var chosen = choices[0].target;
+      attempted.add(targetKey(chosen));
+      await plan(st, rules.rob('rob', chosen));
+      await rpc(st, 'query_mine_times', {});
+      assert(rules.times().remain_rob === left - 1, '矿山护卫挑战次数未同步，禁止重复挑战');
+      await rpc(st, 'query_resource_list', {}); await rpc(st, 'query_mine_rob_target_list', {});
+    }
+    note(st, '矿山护卫达到本轮操作上限');
+  }
+  async function mine(st) {
+    var mask = researchMask();
+    var info = await rpc(st, 'query_mine_info', {});
+    var rewards = await rpc(st, 'query_all_mine_rewards', {}), cultivation = mask === 0 ? null : await rpc(st, 'query_cultivation_info', {});
+    await rpc(st, 'query_resource_list', {}); await rpc(st, 'query_troop_info', {});
+    assert(Array.isArray(info.mine_info_list) && info.mine_info_list.length === 3 && Array.isArray(rewards.all_mine_rewards) && (mask === 0 || cultivation && Array.isArray(cultivation.cultivation_states) && cultivation.cultivation_states.length === 6), '矿山或研究快照不完整');
+    var shortages = {};
+    function computeShortages(snapshot) {
+      var next = researchShortages(cultivation, mask);
       snapshot.mine_info_list.forEach(function (slot) {
         if (slot.status !== 2) return;
         var row = rewards.all_mine_rewards.find(function (v) { return v.mine_index === slot.mine_index && v.mine_level === slot.mine_level; });
@@ -593,7 +882,6 @@
         (yieldRow && yieldRow.part_resource_list || []).forEach(function (v) { shortages[v.resource_id] = Math.max(0, (shortages[v.resource_id] || 0) - v.resource_num); });
       }
     }
-    info = await rpc(st, 'query_mine_info', {});
     var latest = 0;
     assert(Array.isArray(info.mine_info_list) && info.mine_info_list.length === 3, '矿山完成时间快照缺失');
     info.mine_info_list.forEach(function (slot) {
@@ -632,34 +920,44 @@
     note(st, '虚空达到单轮操作上限');
   }
   async function voidExchange(st) {
-    var r = await rpc(st, 'query_vanity_goods', {}), cfg = C.cfg || {};
-    assert(Array.isArray(r.items), '虚空商品快照缺失');
-    var selected = 0, soldOut = 0, unaffordable = 0, exchanged = 0;
-    for (var i = 0; i < r.items.length; i++) {
-      var row = r.items[i];
-      var rewards = row.reward_list || [];
-      var allowed = rewards.length > 0 && rewards.every(function (v) { return v.reward_type === 2 && (v.param1 === 96 && cfg.voidExchangeGoldSoul || v.param1 === 95 && cfg.voidExchangePurpleSoul); });
+    var rules = rule('VanityRules'), cfg = C.cfg || {};
+    if (!rules) skip('虚空商店规则未加载');
+    await rpc(st, 'query_vanity_goods', {});
+    var goods = rules.goods(), ids = goods.map(function (row) { return row.good_id; });
+    var selected = 0, unaffordable = 0, exchanged = 0;
+    for (var i = 0; i < ids.length; i++) {
+      // Reuse the latest readback, not the opening stock quote, after each buy.
+      var row = goods.find(function (item) { return item.good_id === ids[i]; });
+      if (!row) continue;
+      assert(row.max_count < 0 || row.max_count >= row.cur_count, '虚空商品兑换上限无效');
+      var allowed = row.reward_list.every(function (v) {
+        if (v.reward_type === 2) return !(v.param1 === 96 && cfg.voidExchangeGoldSoul !== true || v.param1 === 95 && cfg.voidExchangePurpleSoul !== true);
+        if (v.reward_type !== 1) return true;
+        var item = rows('item').find(function (item) { return Number(item.ID) === v.param1; });
+        assert(item && typeof item.name === 'string', '虚空商品道具资料未加载，停止以免误兑灵魂碎片');
+        return !(item.name.indexOf('金色灵魂碎片') >= 0 && item.name.indexOf('闪金') < 0 && cfg.voidExchangeGoldSoul !== true
+          || item.name.indexOf('紫色灵魂碎片') >= 0 && cfg.voidExchangePurpleSoul !== true);
+      });
       if (!allowed) continue;
-      assert(Number.isSafeInteger(row.good_id) && row.good_id > 0 && Number.isSafeInteger(row.price) && row.price > 0
-        && Number.isSafeInteger(row.cur_count) && row.cur_count >= 0 && Number.isSafeInteger(row.max_count)
-        && (row.max_count === -1 || row.max_count >= row.cur_count), '虚空商品资料无效');
       selected++;
-      await rpc(st, 'query_resource_list', {});
       var left = row.max_count < 0 ? 500 : row.max_count - row.cur_count;
-      if (left <= 0) { soldOut++; continue; }
+      if (left <= 0) continue;
+      await rpc(st, 'query_resource_list', {});
       var points = resource('vanity_adventure');
       assert(Number.isSafeInteger(points) && points >= 0, '虚空积分状态缺失');
       var num = Math.min(500, left, Math.floor(points / row.price));
       if (num <= 0) { unaffordable++; continue; }
-      await rpc(st, 'vanity_exchange_goods', { good_id: row.good_id, num: num }, ['good_id', 'num']);
-      var refreshed = await rpc(st, 'query_vanity_goods', {}), updated = refreshed.items.find(function (item) { return item.good_id === row.good_id; });
+      await plan(st, rules.exchange(row.good_id, num));
+      await rpc(st, 'query_vanity_goods', {}); goods = rules.goods();
+      var updated = goods.find(function (item) { return item.good_id === row.good_id; });
       assert(updated && updated.cur_count === row.cur_count + num, '虚空兑换次数尚未同步');
+      await rpc(st, 'query_resource_list', {});
+      assert(resource('vanity_adventure') === points - row.price * num, '虚空兑换积分扣除尚未同步，禁止重复兑换');
       exchanged++;
     }
-    if (exchanged) note(st, '虚空商店已兑换 ' + exchanged + ' 项商品');
-    else if (!selected) note(st, '虚空商店未选择自动兑换的商品');
-    else if (!exchanged && soldOut === selected) note(st, '虚空商店所选商品今日兑换次数已用完');
-    else if (!exchanged && unaffordable) note(st, '虚空积分不足，未兑换所选商品');
+    if (exchanged && C.log) C.log('虚空商店已兑换 ' + exchanged + ' 项商品');
+    if (!selected) note(st, '虚空商店没有符合当前开关的商品');
+    else if (unaffordable) note(st, '虚空积分不足，部分商品未兑换');
   }
   async function market(st, selection) {
     var r = await rpc(st, 'query_merchant', {}), cfg = C.cfg || {};
@@ -768,14 +1066,38 @@
     if (!rules) skip('地下洞窟规则或矿区未就绪');
     await plan(st, rules.query());
     if (world.consume) world.consume();
-    var challenged = 0;
+    var challenged = 0, notesBefore = st.notes.length;
     for (var type = 1; type <= 5; type++) {
       if (selectedTypes && selectedTypes.indexOf(type) < 0) continue;
       if (!rules.isOpen(type)) continue;
       var purchases = 0;
       for (var n = 0; n < 10; n++) {
+        if (rules.remaining(type) <= 0 && (!C.cfg.spendAllowCaveBuy || purchases >= 3 || rules.buyLeft(type) <= 0 || !(resource(2) >= rules.price(type)))) break;
+        var configured = Number((type <= 2 ? C.cfg.dailyUndergroundLevel : C.cfg.dailyTrollLevel) || 0);
+        assert(Number.isSafeInteger(configured) && configured >= 0 && configured <= 12, '洞窟目标等级无效');
+        var cap = configured > 0 ? Math.min(configured, rules.level(type)) : rules.level(type), power = rules.power();
+        if (!Number.isFinite(power)) { note(st, '洞窟 ' + type + ' 当前阵容战力尚未同步'); break; }
+        var candidates = rules.rows(type).filter(function (row) {
+          assert(Number.isSafeInteger(row.level) && row.level > 0 && Number.isFinite(Number(row.bp_limit)) && Number(row.bp_limit) >= 0
+            && Number.isSafeInteger(Number(row.pickaxe_count)) && Number(row.pickaxe_count) >= 0, '洞窟关卡配置无效');
+          return row.level <= cap && Number(row.bp_limit) <= power;
+        }).sort(function (a, b) { return b.level - a.level; });
+        if (!candidates.length) { note(st, '洞窟 ' + type + ' 当前阵容战力不足，没有可挑战的已解锁关卡'); break; }
+        var level = candidates[0].level, bag = module('query_bag_info_ret');
+        // Check non-attempt prerequisites before spending on an extra attempt.
+        if (!bag || !Number.isSafeInteger(bag.max_count) || bag.item_list !== undefined && !Array.isArray(bag.item_list)
+          || bag.max_count - (bag.item_list || []).length < 5) { note(st, '洞窟 ' + type + ' 背包至少需要5个空位'); break; }
+        if (!(world.snapshot && world.snapshot.dig_count >= Number(candidates[0].pickaxe_count))) {
+          try {
+            await refillPicks(st, await rpc(st, 'query_mining_info', {}), Number(candidates[0].pickaxe_count), '洞窟 ' + type + ' ');
+            if (world.consume) world.consume();
+          } catch (refillError) {
+            if (!refillError.skip) throw refillError;
+            note(st, refillError.message); break;
+          }
+          assert(world.snapshot && world.snapshot.dig_count >= Number(candidates[0].pickaxe_count), '洞窟补充后耐久未同步');
+        }
         if (rules.remaining(type) <= 0) {
-          if (!C.cfg.spendAllowCaveBuy || purchases >= 3 || rules.buyLeft(type) <= 0 || !(resource(2) >= rules.price(type))) break;
           var purchase = rules.buy(type), verifyPurchase = purchase.verify;
           purchase.verify = function (reply) {
             if (world.consume) world.consume();
@@ -786,8 +1108,6 @@
           assert(rules.remaining(type) > 0, '购买后洞窟挑战次数未同步');
           purchases++;
         }
-        var configured = type <= 2 ? C.cfg.dailyUndergroundLevel : C.cfg.dailyTrollLevel;
-        var level = configured > 0 ? Math.min(configured, rules.level(type)) : rules.level(type);
         var before = rules.remaining(type);
         await plan(st, rules.challenge(type, level));
         if (world.consume) world.consume();
@@ -795,7 +1115,7 @@
         challenged++;
       }
     }
-    if (!challenged) skip('所选洞窟今天未开放或次数已用完');
+    if (!challenged && st.notes.length === notesBefore) skip('所选洞窟今天未开放或次数已用完');
   }
   function campaignBudget() {
     var limit = Number((C.cfg || {}).spendBudget);
@@ -1076,6 +1396,7 @@
     run('dailyVoidExchange', function () { return voidExchange(st); });
     if ((cfg.dailyMarketExchange && selected('market_exchange')) || (cfg.dailyMysteryShop && selected('mystery_shop_enabled'))) enqueue('market', function () { return market(st, { market: selected('market_exchange'), mystery: selected('mystery_shop_enabled') }); });
     run('dailyActivityRewards', function () { return carnival(st); });
+    run('dailyMineGuards', function () { return mineGuards(st); });
     run('dailyIncludeMine', function () { return mine(st); });
     run('dailyRefine', function () { return refine(st, p); });
     run('dailyRewards', async function () {

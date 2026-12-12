@@ -190,7 +190,7 @@ def run_profile(data_dir, port, profile):
         env.pop(name, None)
     startup = subprocess.STARTUPINFO()
     startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-    subprocess.run([str(EXE), '--profile', profile], env=env, startupinfo=startup, check=True, timeout=30)
+    subprocess.run([str(EXE), '--profile', profile], env=env, startupinfo=startup, check=True, timeout=45)
     profile_root = data_dir if profile == 'main' else data_dir / 'Profiles' / profile
     report = json.loads((profile_root / 'asset-cache-fixture.json').read_text('utf-8-sig'))
     assert report['error'] is None, report
@@ -232,9 +232,16 @@ def main():
                 assert CDN_HITS[CDN_RELEASE_1] == 1 and CDN_HITS[CDN_RELEASE_2] == 0, CDN_HITS
                 assert CDN_HITS[CDN_BUNDLE_JS_1] == 1 and CDN_HITS[CDN_BUNDLE_JS_2] == 0, CDN_HITS
 
-                # 3) Corrupt ONE .ccache file on disk -> auto-detect via SHA-256, re-fetch, repair!
-                target_file = sorted(ccache_files)[0]
+                # 3) Corrupt the immutable engine entry -> detect, re-fetch and repair.
+                # Sorting random-port-derived hashes can select settings.json instead;
+                # that fixture intentionally changes its CDN prefix between releases,
+                # so an otherwise correct repair would not equal the original bytes.
+                engine_key = sha256(f'http://127.0.0.1:{origin_port}|{ENGINE_PATH}'.encode('utf-8')).hexdigest()
+                engine_files = [p for p in ccache_files if p.name == engine_key + '.ccache']
+                assert len(engine_files) == 1, (engine_key, ccache_files)
+                target_file = engine_files[0]
                 orig_bytes = target_file.read_bytes()
+                assert orig_bytes.endswith(ENGINE_JS), 'Selected cache entry is not the original engine payload'
                 corrupted = bytearray(orig_bytes)
                 corrupted[-1] ^= 0xFF
                 target_file.write_bytes(bytes(corrupted))

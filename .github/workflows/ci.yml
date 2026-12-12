@@ -49,6 +49,18 @@ jobs:
         shell: pwsh
         run: node tools/test_creator_adapter.mjs
 
+      - name: Run Creator feature wiring regressions
+        shell: pwsh
+        run: node tools/test_creator_feature_wiring.mjs
+
+      - name: Run Creator activity reward receipt regressions
+        shell: pwsh
+        run: node tools/test_creator_activity_rewards.mjs
+
+      - name: Run Creator UI recovery regressions
+        shell: pwsh
+        run: node tools/test_creator_ui_recovery.mjs
+
       - name: Run Creator PvP unit tests
         shell: pwsh
         run: node tools/test_creator_pvp.mjs
@@ -60,6 +72,10 @@ jobs:
       - name: Run updater, privacy & P2 end-to-end smoke tests
         shell: pwsh
         run: python tools/test_updater.py --channel all
+
+      - name: Run Creator cache and preload long-path regressions
+        shell: pwsh
+        run: python -I tools/test_creator_long_paths.py --edition all
 
       - name: Verify formation presets against static game tables
         shell: pwsh

@@ -3,20 +3,20 @@
   "format": "aam-hot-patch-index",
   "channel": "apk_pro",
   "baseVersion": "aam-r10-base",
-  "latestVersion": "r11-storefix.40",
-  "latestVersionCode": 64,
+  "latestVersion": "r11-storefix.44",
+  "latestVersionCode": 97,
   "mode": "full",
-  "fileName": "aam_patch_r11-storefix.40.zip",
-  "sizeBytes": 3494332,
-  "zipSha256": "2b05ba6bf4f87a1592592a657e5e2bd06d480948058492920220fd541e1857d1",
-  "contentSha256": "f9a8020e929cdb6c2c983981f856b1a3c150192b3e036cdb6889236aa046a721",
-  "fileCount": 315,
-  "changelog": "修复手机存档卡死：长字符串解析改为线性分段合并，消除重复序列化及相同分区重复解析；保留存档备份、校验与失败保护。存档安全修复：移除失败后的直接覆盖；加入写后校验、有效备份恢复和写入失败保护；切换账号、导入与回滚中断后可恢复；血钻账本与活动进度纳入批量原子结算；切号前预检目标批量快照；拦截竞技场重复挑战请求和重复回包；减少大档重复保存。保留完整历史回执及原有游戏数据格式。",
-  "downloadUrl": "https://raw.githubusercontent.com/kk14344/Advt/apk-patches/aam_patch_r11-storefix.40.zip",
+  "fileName": "aam_patch_r11-storefix.44.zip",
+  "sizeBytes": 5399787,
+  "zipSha256": "bab360eaebf6d51aab92a601c06fcf880d6de59a5d9faa2bd54d9733dbab32b2",
+  "contentSha256": "0012e875d64b7a5debdd54267258c3cc69a1147a44f69240be8b81380f7dd1f2",
+  "fileCount": 451,
+  "changelog": "藏宝图启用后收起背包并取消词条浮卡，常驻自动挖与巡航无缝接续开挖，修复全空旧矿区首铲落点；四类活动领取与兑换点击直领并防重复请求（保留基金/排行重要确认及领奖展示）；完整集成 r41–r43 大存档全游戏性性能优化与存档安全保护。",
+  "downloadUrl": "https://raw.githubusercontent.com/kk14344/Advt/apk-patches/aam_patch_r11-storefix.44.zip",
   "mirrors": [
     "https://ghfast.top/",
     "https://gh-proxy.com/",
     "https://mirror.ghproxy.com/"
   ],
-  "publishedAt": "2026-12-04T11:08:03Z"
+  "publishedAt": "2026-12-14T08:39:55Z"
 }

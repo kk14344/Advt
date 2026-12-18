@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-12T13:11:50Z",
+  "updatedAt": "2026-12-18T09:59:51Z",
   "channels": {
     "official": {
       "version": "1.1.2",
@@ -27,16 +27,16 @@
       "releaseUrl": "https://github.com/kk14344/Advt/releases/tag/testpvp-v1.1.4"
     },
     "lowload": {
-      "version": "1.1.5",
-      "tag": "lowload-v1.1.5",
+      "version": "1.1.6",
+      "tag": "lowload-v1.1.6",
       "fileName": "冒险与挖矿自动助手-低负载版.exe",
       "assetName": "AandmAuto-LowLoad.exe",
-      "sha256": "8f23ea9859b10b079da4f1de21d45880ccd3f8c7c6074218d599310f92f7110a",
-      "size": 5888000,
-      "publishedAt": "2026-12-12T13:11:50Z",
-      "notes": "v1.1.5 正式服低负载版：新增挖矿统计实时矿镐速率（近30秒 镐/秒）；修复活动领奖迷之钥匙收据超时与未决写重连防重发隔离锁；补齐洞窟战力降档、虚空商店原生兑换、矿山护卫/矿车200钻刷新/大地之心上限停/自动进矿区四项设置；修复 Windows 长路径缓存预加载及发布更新日志丢失问题。",
-      "downloadUrl": "https://github.com/kk14344/Advt/releases/download/lowload-v1.1.5/AandmAuto-LowLoad.exe",
-      "releaseUrl": "https://github.com/kk14344/Advt/releases/tag/lowload-v1.1.5"
+      "sha256": "87896f543126180480e4014e3ccd3ee5db8766de4bfedd562bb7cbd4bc114745",
+      "size": 5897728,
+      "publishedAt": "2026-12-18T09:59:51Z",
+      "notes": "正式服低负载版 v1.1.6\n\n- 修复自动炼化未自动进行小游戏的问题，避免重复结算。\n- 修复矿车护送次数用尽后反复重试的问题，仅在矿车出发后安排下一次续跑。\n- 修复等待可见魔像导致挖矿停滞的问题，开启自动挖矿时可继续探索可达区域。\n- 修复宝箱开关偶尔不生效的问题，减少挖矿切换目标时的重复等待。",
+      "downloadUrl": "https://github.com/kk14344/Advt/releases/download/lowload-v1.1.6/AandmAuto-LowLoad.exe",
+      "releaseUrl": "https://github.com/kk14344/Advt/releases/tag/lowload-v1.1.6"
     }
   },
   "mirrors": [

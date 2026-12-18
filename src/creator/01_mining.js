@@ -12,7 +12,7 @@
   };
   var dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
   var FOG_OFFS = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1], [2, 0], [-2, 0], [0, 2], [0, -2]];
-  function resetExploreState() { M.exploreTip = null; M.exploreDir = 1; M.exploreVec = null; M.exploreRow = null; M.shallowReqAt = 0; M.exploreReqAt = 0; }
+  function resetExploreState() { M.exploreTip = null; M.exploreDir = 1; M.exploreVec = null; M.exploreRow = null; M.shallowReqAt = 0; M.exploreReqAt = 0; M.golemStallAt = 0; }
   function key(p) { return p.x + ':' + p.y; }
   function pos(p) { return p && Number.isInteger(p.x) && Number.isInteger(p.y) && p.x >= -2147483648 && p.x <= 2147483647 && p.y >= -2147483648 && p.y <= 2147483647; }
   function seconds() { var s = C.getSession(); return s && s.now ? s.now() : Date.now() / 1000; }
@@ -82,7 +82,7 @@
     if (!raw || !pos(raw.cur_position)) throw new Error('矿区快照缺少有效 cur_position');
     ['pickaxe_id', 'dig_count', 'dig_max_count', 'golem_num', 'golem_lv', 'dig_depth', 'dig_endtime', 'refresh_time'].forEach(function (k) { if (!Number.isSafeInteger(raw[k]) || raw[k] < 0) throw new Error('矿区快照字段无效: ' + k); });
     if (!table('mining_pickaxe').some(function (r) { return Number(r.ID) === raw.pickaxe_id; })) throw new Error('等待矿镐配置表');
-    if (M.snapshot && M.snapshot.refresh_time !== raw.refresh_time) { M.generation++; M.tiles.clear(); if (M.stream) M.stream.reset(); M.failed.clear(); M.search = null; M.route = null; M.cachedPlan = null; M.reachable = null; M.frontier = null; M.gridMeta = null; M.refillBlocked = false; resetExploreState(); }
+    if (M.snapshot && M.snapshot.refresh_time !== raw.refresh_time) { M.generation++; M.tiles.clear(); if (M.stream) M.stream.reset(); M.failed.clear(); M.search = null; M.route = null; M.cachedPlan = null; M.reachable = null; M.frontier = null; M.gridMeta = null; M.refillBlocked = false; M.eventMazeAt = M.eventBagAt = M.eventResAt = 0; resetExploreState(); }
     M.snapshot = Object.assign({}, raw); M.sampleAt = seconds(); mapMutations(raw.block_list);
     var p = raw.cur_position, k = Number(raw.cur_block_type) || (raw.has_pending_ore ? kind(p) : 1) || 1;
     if (M.stream) { M.stream.set(p.x, p.y, k); M.stream.syncEvents(raw.random_event_list || []); } else M.tiles.set(key(p), { x: p.x, y: p.y, kind: k });
@@ -94,7 +94,7 @@
       if (M.ownedWorld && M.ownedWorld.dispose) M.ownedWorld.dispose();
       if (typeof M.stopStream === 'function') M.stopStream();
       M.owner = session; M.character = character(); M.world = M.ownedWorld = M.stream = null; M.snapshot = M.lastRaw = null; M.tiles.clear(); M.search = M.reachable = M.route = M.cachedPlan = M.frontier = M.gridMeta = M.wait = null; M.failed.clear(); M.generation++; resetExploreState();
-      M.refillBlocked = M.resetBlocked = M.uncertain = M.respectAnimationUntil = false; M.needsSync = true; M.nightmareUntil = 0; M.lastRegion = 0; M.enterAfter = 0;
+      M.refillBlocked = M.resetBlocked = M.uncertain = M.respectAnimationUntil = false; M.needsSync = true; M.nightmareUntil = 0; M.lastRegion = 0; M.enterAfter = 0; M.eventMazeAt = M.eventBagAt = M.eventResAt = 0;
       M.stats = { dig: 0, golem: 0, boss: 0, win: 0, lose: 0, chest: 0, mine: 0 }; M.picks = M.strength = M.bp = 0; M.resources = {}; M.spent = {}; M.session = M.session % 2147483646 + 1;
     }
     if (view && view.world) M.world = view.world;
@@ -138,7 +138,8 @@
     Promise.resolve().then(function () { if (!C.cfg.enabled || !validToken(token)) return; return action(); }).then(function (reply) {
       if (!validToken(token)) return;
       observeResources(before); if (after) after(reply);
-      M.next = MINING_ACTION_INTERVAL_MS > 30 ? Date.now() + MINING_ACTION_INTERVAL_MS : M.started + MINING_ACTION_INTERVAL_MS;
+      var nextAction = MINING_ACTION_INTERVAL_MS > 30 ? Date.now() + MINING_ACTION_INTERVAL_MS : M.started + MINING_ACTION_INTERVAL_MS;
+      M.next = Math.max(M.next || 0, nextAction);
     }).catch(function (e) {
       if (!validToken(token)) return;
       C.lastError = String(e && e.message || e);
@@ -196,20 +197,20 @@
     if (r && r.result !== 'battle_failure') success(r, plan.name);
     return r;
   }
-  async function region() {
+  async function region(center, radius) {
     var stream = M.world && M.world.stream || M.stream; if (!stream) return;
     stream.expire(seconds());
     // The engine keeps only four windows and solveMonster resets the whole
     // stream, so a narrow loaded() pre-check here mostly causes stale maps.
     // stream.request() already de-duplicates covered windows safely.
-    var request = stream.request(M.snapshot.cur_position, 40, 40, seconds());
+    var request = stream.request(center || M.snapshot.cur_position, radius || 40, radius || 40, seconds());
     if (!request) return;
     try { var ret = await C.rpc('query_mining_block_info', request); if (ret && ret.request_id) stream.receive(ret); if (M.world) M.world.consume(); M.lastRegion = Date.now(); }
     catch (e) { stream.fail(request.request_id, String(e)); throw e; }
   }
   function maxDigSec() { return Math.max(1, Number(C.cfg.maxDigTime) || 8); }
   function isGemKind(k) { return k === 8 || k === 19 || k === 21 || k === 22 || k === 23 || k === 24; }
-  function allowedChest(k) { return k >= 40 && k <= 48 && !!(C.cfg['autoChest' + k] === true || C.cfg.autoChest && !(('autoChest' + k) in C.cfg)); }
+  function allowedChest(k) { return C.cfg.autoChest && k >= 40 && k <= 48 && C.cfg['autoChest' + k] === true; }
   function targetRank(t) {
     var b = block(t.kind); if (!b) return -1;
     if ((t.kind === 27 || t.kind === 28) && C.cfg.autoGolem) return 0;
@@ -736,13 +737,20 @@
     return options[0].p;
   }
   function checkRevealedForRoute(rawBlockList) {
-    if (!M.cachedPlan || !rawBlockList || typeof rawBlockList !== 'string') return;
-    var decoder = C.mod('MiningStream');
-    var rows = decoder && decoder.decodeMiningMutations ? decoder.decodeMiningMutations(rawBlockList) : Array.from(rawBlockList.matchAll(/(-?\d+),(-?\d+),(\d+)\|/g), function (m) { return { x: Number(m[1]), y: Number(m[2]), kind: Number(m[3]) }; });
+    if (!M.cachedPlan || !rawBlockList) return;
+    var rows;
+    if (typeof rawBlockList === 'string') {
+      var decoder = C.mod('MiningStream');
+      rows = decoder && decoder.decodeMiningMutations ? decoder.decodeMiningMutations(rawBlockList) : Array.from(rawBlockList.matchAll(/(-?\d+),(-?\d+),(\d+)\|/g), function (m) { return { x: Number(m[1]), y: Number(m[2]), kind: Number(m[3]) }; });
+    } else if (Array.isArray(rawBlockList)) {
+      rows = rawBlockList;
+    } else return;
     for (var i = 0; i < rows.length; i++) {
       var rk = targetRank({ x: rows[i].x, y: rows[i].y, kind: Number(rows[i].kind || rows[i].block_type) });
       if (rk >= 0 && rk <= M.cachedPlan.target.rank) { M.cachedPlan = null; return; }
     }
+    // No equal-or-higher-priority target appeared in the reveal; keep the route alive.
+    M.cachedPlan.tilesSize = tiles().size;
   }
   async function dig(p) {
     var previous = M.snapshot.dig_count, b = block(kind(p));
@@ -810,8 +818,20 @@
     var text = String(error && error.message || error);
     return text.indexOf('奖励明细') >= 0 || text.indexOf('奖励收据') >= 0 || text.indexOf('奖励实例') >= 0;
   }
+  function eventCostsCoveredByCache(event, cooldowns) {
+    var ids = String(event && event.need_resource_id || '').split('|').filter(Boolean).map(Number);
+    var amounts = String(event && event.need_num || '').split('|').filter(Boolean).map(Number);
+    if (ids.length !== amounts.length) return false;
+    var failures = cooldowns && (cooldowns.event_fail_time_list || []).find(function (e) { return Number(e.id) === Number(event.ID); });
+    var multiplier = Math.pow(2, Number(failures && failures.fail_time) || 0);
+    return !ids.some(function (id, i) {
+      var keyName = rowByResource(id);
+      return !keyName || !Number.isSafeInteger(amounts[i] * multiplier) || C.resource(keyName) < amounts[i] * multiplier;
+    });
+  }
   async function eventTarget(t) {
-    var w = M.world, generation = M.generation, info, solvedMonster = false, retried = false;
+    var w = M.world, generation = M.generation, info, solvedMonster = false, retried = false, completed = false;
+    var isChest = Number((block(t.kind) || {}).collect_type) === 5;
     async function runEvent() {
     if (w) { await execute(w.queryMonster(t)); info = w.event && { event_id: w.event.id, endtime: w.event.deadline }; }
     else { info = success(await C.rpc('query_golem_info', { x: t.x, y: t.y }), 'query_golem_info'); if (!pos(info.cur_position) || key(info.cur_position) !== key(t)) throw new Error('矿区事件回包位置不一致'); }
@@ -820,24 +840,49 @@
       || table('event').find(function (r) { return Number(r.ID) === Number(info.event_id); });
     if (!event) C.getTable('event');
     if (!event) throw new Error('等待事件配置表');
-    for (var read of ['query_adventure_maze_list', 'query_bag_info', 'query_resource_list']) await C.rpc(read, {});
-    var cooldowns = C.moduleData('query_adventure_maze_list_ret'), cd = cooldowns && (cooldowns.event_cd_list || []).find(function (e) { return Number(e.id) === Number(info.event_id); });
-    if (cd && Number(cd.cd_time) > seconds()) { M.failed.set(key(t), Date.now() + (Number(cd.cd_time) - seconds()) * 1000); if (t.kind === 28) M.nightmareUntil = Number(cd.cd_time); setStatus('等待梦魇冷却', String(info.event_id)); return; }
+    var nowMsVal = Date.now(), mazeRet = C.moduleData('query_adventure_maze_list_ret'), bagRet = C.moduleData('query_bag_info_ret'), resRet = C.moduleData('query_resource_list_ret');
+    var bagFree = bagRet && Number.isSafeInteger(Number(bagRet.max_count)) ? Number(bagRet.max_count) - (Array.isArray(bagRet.item_list) ? bagRet.item_list.length : 0) : -1;
+    var needMaze = !mazeRet || (t.kind === 28 && nowMsVal - (M.eventMazeAt || 0) > 15000) || (!isChest && nowMsVal - (M.eventMazeAt || 0) > 60000);
+    var needBag = !bagRet || bagFree < 8 || nowMsVal - (M.eventBagAt || 0) > 60000;
+    if (needMaze) { await C.rpc('query_adventure_maze_list', {}); M.eventMazeAt = Date.now(); mazeRet = C.moduleData('query_adventure_maze_list_ret'); }
+    if (needBag) { await C.rpc('query_bag_info', {}); M.eventBagAt = Date.now(); }
+    var needRes = !resRet || !eventCostsCoveredByCache(event, mazeRet) || nowMsVal - (M.eventResAt || 0) > 60000;
+    if (needRes) { await C.rpc('query_resource_list', {}); M.eventResAt = Date.now(); }
+    var cooldowns = mazeRet, cd = cooldowns && (cooldowns.event_cd_list || []).find(function (e) { return Number(e.id) === Number(info.event_id); });
+    if (cd && Number(cd.cd_time) > seconds()) {
+      M.failed.set(key(t), Date.now() + (Number(cd.cd_time) - seconds()) * 1000);
+      if (t.kind === 28) M.nightmareUntil = Number(cd.cd_time);
+      setStatus('矿区目标冷却', '重新选择可用通路');
+      return;
+    }
     if (info.endtime > 0 && info.endtime <= seconds()) throw new Error('事件已过期');
     if (!C.cfg.enabled || targetRank(t) < 0) return;
     if (w) {
-      await execute(w.prepareMonster(event));
+      var prepPlan = w.prepareMonster(event);
+      if (prepPlan && Array.isArray(prepPlan.reads) && prepPlan.reads.length) {
+        if (!isChest) {
+          // solveMonster immediately follows and refreshes all 6 modules in one batch.
+          prepPlan = Object.assign({}, prepPlan, { reads: [] });
+        } else if (C.moduleData('query_troop_info_ret')) {
+          // Chest claims do not alter troop formations; drop heavy query_troop_info.
+          prepPlan = Object.assign({}, prepPlan, {
+            reads: prepPlan.reads.filter(function (rd) { return rd && rd.name !== 'query_troop_info'; })
+          });
+        }
+      }
+      await execute(prepPlan);
+      if (isChest) { M.eventBagAt = M.eventResAt = Date.now(); }
       if (!C.cfg.enabled || w.generation !== generation) return;
       (C.findComponents ? C.findComponents('MiningView') : []).forEach(function (mv) {
         if (mv && mv.pendingSolve) { mv.pendingSolve = false; mv.preparedReward = undefined; }
       });
       // collect_type 5 resolves during prepare; other event types have a separate battle ACK.
-      if (Number((block(t.kind) || {}).collect_type) !== 5) {
-        var r = await execute(w.solveMonster()); solvedMonster = true; recordBattle(r); if (r.result === 'battle_failure') { M.failed.set(key(t), Date.now() + 120000); consumeWorld(w); return; }
+      if (!isChest) {
+        var r = await execute(w.solveMonster()); solvedMonster = true; M.eventMazeAt = M.eventBagAt = M.eventResAt = Date.now(); recordBattle(r); if (r.result === 'battle_failure') { M.failed.set(key(t), Date.now() + 120000); consumeWorld(w); return; }
       }
       if (typeof C.dismissBlockingPopups === 'function') C.dismissBlockingPopups();
     } else {
-      await C.rpc('query_bag_info', {}); var bag = C.moduleData('query_bag_info_ret');
+      await C.rpc('query_bag_info', {}); M.eventBagAt = Date.now(); var bag = C.moduleData('query_bag_info_ret');
       if (!bag || bag.max_count - (bag.item_list || []).length < 5) throw new Error('事件需要5个背包空位');
       var ids = String(event.need_resource_id || '').split('|').filter(Boolean).map(Number), amounts = String(event.need_num || '').split('|').filter(Boolean).map(Number);
       var failures = cooldowns && (cooldowns.event_fail_time_list || []).find(function (e) { return Number(e.id) === Number(info.event_id); }), multiplier = Math.pow(2, Number(failures && failures.fail_time) || 0);
@@ -845,9 +890,11 @@
       if (generation !== M.generation || !C.cfg.enabled || !connected(t)) return;
       var prepared = success(await mutate('dig_block', { position: { x: t.x, y: t.y }, open_random_event: C.cfg.autoTreasureEvent === true }), 'dig_block');
       if (!pos(prepared.cur_position) || key(prepared.cur_position) !== key(t)) throw new Error('事件准备位置不一致');
-      if (Number((block(t.kind) || {}).collect_type) !== 5 && C.cfg.enabled) { var solved = await mutate('solve_adventure_event', { event_id: info.event_id }); if (solved.event_id !== info.event_id) throw new Error('矿区战斗事件不一致'); recordBattle(solved); if (solved.result !== 'battle_failure') success(solved, 'solve_adventure_event'); if (solved.result === 'battle_failure') { M.failed.set(key(t), Date.now() + 120000); await query(); return; } }
+      if (!isChest && C.cfg.enabled) { var solved = await mutate('solve_adventure_event', { event_id: info.event_id }); if (solved.event_id !== info.event_id) throw new Error('矿区战斗事件不一致'); recordBattle(solved); if (solved.result !== 'battle_failure') success(solved, 'solve_adventure_event'); if (solved.result === 'battle_failure') { M.failed.set(key(t), Date.now() + 120000); await query(); return; } }
         for (var name of ['query_resource_list', 'query_adventure_maze_list', 'query_bag_info', 'query_troop_info', 'query_user_base_info']) await C.rpc(name, {});
+        M.eventMazeAt = M.eventBagAt = M.eventResAt = Date.now();
       }
+      completed = true;
     }
     try {
       await runEvent();
@@ -860,11 +907,27 @@
       C.log('奖励明细读取失败，已重置收据并重试：' + String(e && e.message || e));
       await runEvent();
     }
+    if (!completed) return;
     if (t.kind === 27 || t.kind === 28) M.stats.golem++;
     else if (allowedChest(t.kind)) M.stats.chest++;
     else if (t.rank === 1) M.stats.boss++;
     if (resetRewardReceipt()) M.receiptResetAt = Date.now();
-    if (w && solvedMonster) consumeWorld(w); else await query();
+    if (w && solvedMonster) {
+      consumeWorld(w);
+      // solveMonster.validate resets w.stream (and consumeWorld re-seeds cur_position,
+      // leaving stream.regions empty). Reload the 40x40 region in the same turn so
+      // the next tick digs immediately without an extra idle hop.
+      var cp0 = M.snapshot && M.snapshot.cur_position;
+      if (w.stream && cp0 && C.cfg.enabled && w.generation === generation
+        && (!tiles().size || typeof w.stream.loaded === 'function' && !w.stream.loaded({ left: cp0.x - 4, right: cp0.x + 4, top: cp0.y - 4, bottom: cp0.y + 4 }))) {
+        try { await region(); } catch (_) {}
+      }
+    } else if (w && isChest) {
+      // prepareMonster already synced query_mining_info and cleared the chest tile.
+      consumeWorld(w);
+    } else {
+      await query();
+    }
     M.search = null;
   }
   function recordBattle(r) { if (!r) return; if (r.is_winner === false || r.result === 'battle_failure') M.stats.lose++; else if (r.is_winner === true || r.result === 'success' && (r.event_id || r.battle || r.battle_record || r.battle_v2)) M.stats.win++; }
@@ -991,12 +1054,13 @@
     var configKey = [C.cfg.autoMine,C.cfg.autoGolem,C.cfg.autoBoss,C.cfg.autoTreasureEvent,C.cfg.allowLongOre,C.cfg.autoMiningTnt,C.cfg.reserveTnt,C.cfg.miningTntMinSaving,C.cfg.horizontalMining,C.cfg.horizontalStartDepth,C.cfg.horizontalBandMinY,C.cfg.horizontalBandMaxY,C.cfg.workshopShallowMining,C.cfg.workshopDepth,C.cfg.workshopMinutes,C.cfg.skipOneDemonKeyChest,C.cfg.autoChest,C.cfg.autoChest40,C.cfg.autoChest41,C.cfg.autoChest42,C.cfg.autoChest43,C.cfg.autoChest44,C.cfg.autoChest45,C.cfg.autoChest48,maxDigSec(),s.pickaxe_id].join('|');
     if (M.configKey !== configKey) { M.configKey = configKey; M.search = M.reachable = M.cachedPlan = M.frontier = M.gridMeta = null; resetExploreState(); }
     var bossKey = s.boss_pos && s.boss_time > 0 && C.cfg.autoBoss ? s.boss_pos.x + ':' + s.boss_pos.y : '';
+    if (!s.golem_num || !C.cfg.autoGolem) M.golemStallAt = 0;
     var cp = M.cachedPlan;
     if (cp) {
+      var baseValid = cp.generation === M.generation && cp.configKey === configKey && cp.golemNum === (Number(s.golem_num) || 0) && cp.bossKey === bossKey && cp.tilesSize === tiles().size
+        && kind(cp.target) === cp.target.kind && targetRank(cp.target) >= 0 && !(M.failed.get(key(cp.target)) > Date.now());
       var curStep = cp.path[cp.stepIdx];
-      var stepValid = cp.generation === M.generation && cp.configKey === configKey && cp.golemNum === (Number(s.golem_num) || 0) && cp.bossKey === bossKey && cp.tilesSize === tiles().size
-        && kind(cp.target) === cp.target.kind && !(M.failed.get(key(cp.target)) > Date.now())
-        && curStep && kind(curStep) === curStep.kind && connected(curStep) && !(M.failed.get(key(curStep)) > Date.now())
+      var stepValid = baseValid && curStep && kind(curStep) === curStep.kind && connected(curStep) && !(M.failed.get(key(curStep)) > Date.now())
         && (!curStep.blast || (C.cfg.autoMiningTnt && tntStock() >= Number((block(curStep.kind) || {}).tnt_count || 0)));
       if (stepValid) {
         cp.stepIdx++;
@@ -1005,6 +1069,15 @@
         M.route = { label: cp.target.kind === 27 ? '魔像' : cp.target.kind === 28 ? '梦魇' : cp.target.rank === 1 ? '首领' : allowedChest(cp.target.kind) ? '宝箱' : '矿区目标', x: cp.target.x, y: cp.target.y, target: { x: cp.target.x, y: cp.target.y }, step: curStep, nextX: curStep.x, nextY: curStep.y, blast: !!curStep.blast, reason: 'kex_pair2', cuts: remCuts, tnt: cp.target.tnt };
         setStatus('打通目标通路', '切石 ' + remCuts + ' · 雷管 ' + cp.target.tnt);
         launch('dig-route', function () { return dig(curStep); });
+        return;
+      }
+      if (baseValid && !curStep && connected(cp.target) && Number((block(cp.target.kind) || {}).collect_type) >= 2) {
+        var readyTarget = cp.target;
+        M.cachedPlan = null;
+        M.target = readyTarget;
+        M.route = { label: readyTarget.kind === 27 ? '魔像' : readyTarget.kind === 28 ? '梦魇' : readyTarget.rank === 1 ? '首领' : allowedChest(readyTarget.kind) ? '宝箱' : '矿区目标', x: readyTarget.x, y: readyTarget.y, target: { x: readyTarget.x, y: readyTarget.y }, reason: 'kex_pair2', cuts: 0, tnt: 0 };
+        setStatus('处理矿区事件', key(readyTarget));
+        launch('event', function () { return eventTarget(readyTarget); });
         return;
       }
       M.cachedPlan = null;
@@ -1018,8 +1091,9 @@
     M.route = target ? { label: target.kind === 27 ? '魔像' : target.kind === 28 ? '梦魇' : target.rank === 1 ? '首领' : allowedChest(target.kind) ? '宝箱' : '矿区目标', x: target.x, y: target.y, target: { x: target.x, y: target.y }, step: target.first, reason: 'kex_pair2', cuts: target.cuts, tnt: target.tnt } : null;
     if (M.route && target.first) { M.route.nextX = target.first.x; M.route.nextY = target.first.y; M.route.blast = !!target.first.blast; }
     if (target) {
+      M.golemStallAt = 0;
       if (target.first) {
-        if (Array.isArray(target.path) && target.path.length > 1) {
+        if (Array.isArray(target.path) && (target.path.length > 1 || Number((block(target.kind) || {}).collect_type) >= 2)) {
           M.cachedPlan = { generation: M.generation, configKey: configKey, golemNum: Number(s.golem_num) || 0, bossKey: bossKey, tilesSize: tiles().size, target: target, path: target.path, stepIdx: 1 };
         }
         setStatus('打通目标通路', '切石 ' + target.cuts + ' · 雷管 ' + target.tnt); launch('dig-route', function () { return dig(target.first); });
@@ -1031,11 +1105,15 @@
     if (s.golem_num > 0 && C.cfg.autoGolem) {
       setStatus('等待魔像通路', '保留矿镐，刷新目标地形');
       var blkRet = C.moduleData('query_mining_block_info_ret');
-      var gps = blkRet && Array.isArray(blkRet.golem_positions) ? blkRet.golem_positions : [];
+      // The last chunk can omit positions returned in earlier chunks.
+      var gps = stream && stream.golems && stream.golems.length ? stream.golems :
+        blkRet && Array.isArray(blkRet.golem_positions) ? blkRet.golem_positions : [];
+      if (!M.golemStallAt) M.golemStallAt = Date.now();
+      var stalled = Date.now() - M.golemStallAt;
       var unloadedGp = stream && gps.find(function (gp) {
         return pos(gp) && !stream.loaded({ left: gp.x - 2, right: gp.x + 2, top: gp.y - 2, bottom: gp.y + 2 });
       });
-      if (unloadedGp && Date.now() - (M.lastRegion || 0) >= 1000) {
+      if (unloadedGp && stalled < 8000 && Date.now() - (M.lastRegion || 0) >= 1000) {
         launch('region-golem', async function () {
           stream.expire(seconds());
           var req = stream.request(unloadedGp, 40, 40, seconds());
@@ -1048,8 +1126,25 @@
             } catch (e) { stream.fail(req.request_id, String(e)); throw e; }
           } else { M.next = Date.now() + 2000; }
         });
-      } else { M.lastQuery = 0; M.next = Date.now() + 2000; }
-      return;
+        return;
+      }
+      if (stalled < 4000 || !C.cfg.autoMine) {
+        M.lastQuery = 0;
+        M.next = Date.now() + 2000;
+        return;
+      }
+      // A missing route, stale marker or cooling target must not monopolize
+      // automation. Use the normal reachable frontier, then replan after one dig.
+      if (stalled < 8000 && stream && !stream.pending) {
+        var center = gps.find(function (gp) { return pos(gp) && !(M.failed.get(key(gp)) > Date.now()); });
+        var origin = s.cur_position;
+        var focus = center ? { x: Math.floor((origin.x + center.x) / 2), y: Math.floor((origin.y + center.y) / 2) } : origin;
+        var radius = Math.min(96, Math.max(48, Math.abs(focus.x - origin.x) + 4, Math.abs(focus.y - origin.y) + 4));
+        if (!stream.loaded({left: focus.x - radius, right: focus.x + radius, top: focus.y - radius, bottom: focus.y + radius})) {
+          launch('region-golem-route', function () { return region(focus, radius); });
+          return;
+        }
+      }
     }
     var readyHunt = C.cfg.autoMine && C.cfg.autoTreasureEvent && connectedTreasureHunt();
     if (readyHunt) {

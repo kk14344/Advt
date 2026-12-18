@@ -2,7 +2,7 @@
 -- 冒险与挖矿 · 矿区自动助手 (Lua core)
 -- 只调用游戏客户端已有的正常操作接口，不修改服务器数据。
 -- ============================================================
-if __MWA and __MWA.VERSION == "1.1.5" then
+if __MWA and __MWA.VERSION == "1.1.6" then
     return __MWA
 end
 
@@ -38,7 +38,7 @@ local function now_text()
 end
 
 local A = {
-	VERSION = "1.1.5",
+	VERSION = "1.1.6",
     cfg = {
         enabled = false,
         autoMine = true,
@@ -1932,11 +1932,15 @@ function A:step()
     local best,planning = self:plan_mining_target_budgeted(targets)
     if planning then self.status="规划目标通路";self.detail="核对目标附近的可通行地块";return end
 
+    local cooling=best and best.defer_until and best.defer_until>self.now
+    local wait_nightmare=cooling and best.block_type==(BT.nightmare or 28) and self.cfg.waitNightmareCooldown
+    local explore_while_cooling=cooling and self.cfg.autoMine and not wait_nightmare
+    if explore_while_cooling then best=nil end
     self.mining_route_target=best
     if best then self:set_mining_route(best,best.path and best.path[1],best.label)
     else self:set_mining_route(nil,nil) end
 
-    if self.cfg.autoGolem and (tonumber(mining.golem_num) or 0)>0 and (not best or not best.golem) then
+    if not explore_while_cooling and self.cfg.autoGolem and (tonumber(mining.golem_num) or 0)>0 and (not best or not best.golem) then
         self:wait_for_golem_route()
         return
     end

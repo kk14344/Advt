@@ -256,7 +256,14 @@ namespace AandmAuto {
       harvest.DueUtc=utcNow.AddMinutes(15);
       SaveSchedule();SyncHarvestWindowsTask();
       await StartDailyAsync(false,refineFollowup:true);
-     }else await StartDailyAsync(true);
+     }else {
+      // Consume this account's expired trip before dispatch. Only a new
+      // in-transit receipt can schedule a subsequent pickup.
+      scheduleBook.Harvest.Remove(harvest);
+      try { SaveSchedule(); } catch { scheduleBook.Harvest.Add(harvest); throw; }
+      SyncHarvestWindowsTask();
+      await StartDailyAsync(true);
+     }
      return;
     }
     if(scheduleBook.Pending.Count==0){CloseFinishedSchedule();return;}

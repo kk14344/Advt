@@ -1,7 +1,7 @@
 (function () {
   'use strict';
   var C = window.__MWA_CREATOR = window.__MWA_CREATOR || {};
-  C.VERSION = '1.1.5';
+  C.VERSION = '1.1.6';
   C.ops = C.ops || {};
   C.tickHandlers = C.tickHandlers || [];
   C.logs = C.logs || []; C.logSeq = C.logSeq || 0; C.logEpoch = C.logEpoch || (Date.now() % 2147483646 + 1);
@@ -569,6 +569,23 @@
       proto.showEncounter = function () {
         if (C.isAutomationOverlayActive()) return;
         return showEncounter.apply(this, arguments);
+      };
+    }
+    if (!proto.__mwaBattle && typeof proto.battle === 'function') {
+      var battle = proto.battle;
+      proto.__mwaBattle = battle;
+      proto.battle = function () {
+        if (C.isAutomationOverlayActive() && C.cfg.autoSkipBattle) {
+          this.preparedReward = undefined;
+          this.pendingSolve = false;
+          if (this.playing) this.playing = false;
+          if (!this.quarryOpen && !this.caveOpen) {
+            if (this.map && this.map.active === false) this.map.active = true;
+            if (this.district && this.district.active === false) this.district.active = true;
+          }
+          return Promise.resolve();
+        }
+        return battle.apply(this, arguments);
       };
     }
   }

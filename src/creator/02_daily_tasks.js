@@ -430,6 +430,7 @@
       var app = C.getApp();
       if (app && typeof app.nativeRosterContext === 'function') { st.context = await app.nativeRosterContext(); alive(st); }
       var required = kind === 'daily' ? ['liveness', 'liveness_value_reward', 'tramcar', 'tramcar_buy_escort', 'tramcar_buy_rob', 'cultivation', 'mine', 'mining_quarry', 'cave_event', 'vanity_maze', 'vanity_pay', 'pvp_ladder_grouping', 'pvp_ladder_num', 'carnival_token', 'mercenary_exchange', 'resource', 'item', 'event', 'rune', 'rune_draw', 'rune_bag_buy', 'rune_exp'] : kind === 'void_exchange' ? ['item'] : kind === 'rune' ? ['rune', 'rune_draw', 'rune_bag_buy', 'rune_exp'] : kind === 'mine' ? ['cultivation', 'mine'] : kind === 'destiny' ? ['weapon_star_upgrade'] : kind === 'workshop' ? ['mining_quarry'] : kind === 'push' ? ['adventure_maze', 'adventure_income', 'area_info', 'adventure_event', 'event'] : [];
+      if (kind === 'escort_followup') required = ['tramcar', 'tramcar_buy_escort', 'tramcar_buy_rob'];
       var until = Date.now() + 4000;
       if (C.getTable) {
         required.forEach(function (name) { C.getTable(name); });
@@ -648,21 +649,34 @@
     }
   }
   async function escort(st) {
+    // A follow-up is rearmed only by a confirmed trip still in progress.
+    st.harvest.escort = { account: st.account, seconds: 0 };
     var rules = rule('EscortRules', ['tramcar', 'tramcar_buy_escort', 'tramcar_buy_rob']);
     if (rules) await plan(st, rules.query());
     var info = await rpc(st, 'query_escort_info', {}), times = await rpc(st, 'query_escort_times', {});
     assert(info.escort_info && times.escort_times, '护送快照不完整');
     for (var i = 0; i < 16; i++) {
       var trip = info.escort_info;
-    if (trip.status === 2 && Number(trip.escort_end_time) > now()) { st.cartReview = { pending: true, endTime: trip.escort_end_time }; st.harvest.escort = { account: st.account, seconds: Math.ceil(trip.escort_end_time - now()) }; return; }
+      var left = Math.ceil(Number(trip.escort_end_time) - now());
+      if (trip.status === 2 && left > 0) {
+        st.cartReview = { pending: true, endTime: trip.escort_end_time };
+        st.harvest.escort.seconds = left;
+        return;
+      }
+      var before = Object.assign({}, times.escort_times);
+      var previousStatus = trip.status, previousEnd = trip.escort_end_time;
+      st.cartReview = { pending: false, remaining: before.remain_escort };
       if (trip.status === 3 || trip.status === 2 && Number(trip.escort_end_time) <= now()) {
         if (rules) await plan(st, rules.claim()); else await rpc(st, 'escort_receive_reward', {});
       } else if (trip.status === 1 && times.escort_times.remain_escort <= 0 && (C.cfg || {}).cartBuyEscort === true && rules && times.escort_times.buy_escort < 15) {
         var price = rows('tramcar_buy_escort').find(function (v) { return Number(v.ID) === times.escort_times.buy_escort + 1; });
         // The rule itself checks the exact next purchase price and balance.
         if (!price) skip('护送购买价格未加载');
+        await rpc(st, 'query_resource_list', {});
+        if (!(resource(2) >= Number(price.cost))) { note(st, '护送次数已用完，血钻不足'); return; }
         var purchase = rules.buy('escort');
-        if (purchase.check && purchase.check()) { note(st, purchase.check()); return; }
+        var reason = purchase.check && purchase.check();
+        if (reason) { note(st, reason); return; }
         await plan(st, purchase);
       } else if (trip.status === 1 && times.escort_times.remain_escort > 0) {
         if (trip.tramcar_id < 1 || (rules && trip.auto_refresh_tramcar === 1 && trip.tramcar_id < 4)) {
@@ -700,9 +714,17 @@
         }
         if (trip.tramcar_id < 1) skip('护送需要手动刷新矿车');
         if (rules) await plan(st, rules.start()); else await rpc(st, 'escort_start', {});
-      } else { st.cartReview = { pending: false, remaining: times.escort_times.remain_escort }; st.harvest.escort = { account: st.account, seconds: 0 }; return; }
+      } else return;
       info = await rpc(st, 'query_escort_info', {}); times = await rpc(st, 'query_escort_times', {});
+      assert(info.escort_info && times.escort_times, '护送更新快照不完整');
+      if (previousStatus === 1 && before.remain_escort <= 0) {
+        assert(times.escort_times.remain_escort > 0 && times.escort_times.buy_escort === before.buy_escort + 1,
+          '矿车次数购买后未同步，已停止续跑');
+      } else if (info.escort_info.status === previousStatus && info.escort_info.escort_end_time === previousEnd) {
+        skip('矿车状态未变化，已停止续跑');
+      }
     }
+    skip('矿车状态变化异常，已停止续跑');
   }
   async function escortRob(st) {
     var rules = rule('EscortRules', ['tramcar', 'tramcar_buy_escort', 'tramcar_buy_rob']); if (!rules) skip('矿车拦截规则未加载');
@@ -1030,6 +1052,45 @@
       }
     }
   }
+  async function playRecycle(st, rules) {
+    var deadline = Date.now() + 30500, timeout = Date.now() + 65000;
+    var nativeStage = false, submitted = false;
+    st.refineClickCount = 0;
+    while (Date.now() < timeout) {
+      alive(st);
+      var current = module('query_resource_recycle_ret');
+      if (current && current.process === 0) return current;
+      var view = C.findComponents('RecycleView').find(function (v) {
+        return v.node && v.node.activeInHierarchy && v.stage && v.touch;
+      });
+      if (view) {
+        nativeStage = true;
+        // RecycleView.update owns submission after the first touch starts its clock.
+        if (view.stage === 'clicking' && !view.submitting && view.clicks < 100) {
+          var events = C.getCc().Node.EventType;
+          view.touch.emit(events.TOUCH_START);
+          view.touch.emit(events.TOUCH_END);
+        }
+        st.refineClickCount = view.clicks;
+        submitted = submitted || view.submitting;
+        if (view.deadline) deadline = Date.now() + 1000 * (view.deadline - view.rules.now());
+      } else if (!nativeStage) {
+        // Headless runs have no RecycleView. Count at 5 Hz over the same game window.
+        if (Date.now() >= deadline) {
+          await plan(st, rules.finish(st.refineClickCount));
+          break;
+        }
+        st.refineClickCount = Math.min(100, st.refineClickCount + 1);
+      } else if (!submitted && Date.now() < deadline) {
+        skip('炼化小游戏已关闭，请重新启动炼化');
+      }
+      var seconds = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
+      await wait(st, '炼化小游戏 ' + st.refineClickCount + '/100 · ' + (seconds ? seconds + ' 秒' : '等待结算'), 0.2);
+    }
+    var result = module('query_resource_recycle_ret');
+    assert(result && result.process === 0, '炼化结算后进度未清零，请核对结果');
+    return result;
+  }
   async function refine(st, p) {
     var r = await rpc(st, 'query_resource_recycle', {}), rules = rule('RecycleRules', ['resource'], function (T, ts) { return new T(port(), ts.resource); });
     await rpc(st, 'query_resource_list', {});
@@ -1049,9 +1110,7 @@
       }
     }
     if (r.process >= 10000) {
-      // Creator exposes the completed click count directly in RecycleRules.
-      st.refineClickCount = 100;
-      await plan(st, rules.finish(100)); r = module('query_resource_recycle_ret');
+      r = await playRecycle(st, rules);
     } else note(st, '精炼等待材料或冷却');
     assert(r && Number.isFinite(r.temperature), '炼化最终温度未同步'); cooling(r);
   }

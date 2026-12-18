@@ -229,7 +229,7 @@ test('default native rules are reproducible repository fixtures', () => {
   assert.equal(source.metadata.modules.length, 17);
 });
 test('bridge identity, ready and exact C# snapshot DTO', () => {
-  const r = runtime(), a = r.api; assert.equal(a.version, '1.1.5'); assert.equal(a.backend, 'creator-3.8.8'); assert.equal(a.ready(), true);
+  const r = runtime(), a = r.api; assert.equal(a.version, '1.1.6'); assert.equal(a.backend, 'creator-3.8.8'); assert.equal(a.ready(), true);
   const s = a.snapshot(); for (const key of ['ready', 'backend', 'enabled', 'status', 'detail', 'stats', 'mining', 'mine', 'miningStats', 'miningWait', 'miningRoute', 'dailyReview', 'guildBossDone', 'encounterClearDays', 'spendTotal', 'auditSeq', 'logs', 'logSeq', 'logEpoch', 'allLogs', 'cfg', 'appCfg']) assert.ok(key in s, 'missing DTO ' + key);
   eq(Object.keys(s.stats).sort(), ['boss', 'chest', 'dig', 'golem', 'lose', 'mine', 'win']); assert.doesNotThrow(() => JSON.stringify(s));
   r.mount(false); assert.equal(a.ready(), false); assert.equal(a.start().ok, false);
@@ -406,6 +406,12 @@ test('Official event table serves golem, chest and boss mining targets', async (
     for (const name of ['query_adventure_maze_list', 'query_resource_list', 'query_troop_info', 'query_user_base_info']) r.set(name, {});
     r.on('query_golem_info', { result: 'success', cur_position: { x: 1, y: 0 }, event_id: 88, endtime: 0 });
     r.on('solve_adventure_event', { result: 'success', event_id: 88, is_winner: true });
+    if (kind === 40) {
+      await r.pumpMining();
+      assert.equal(r.calls('query_golem_info').length, 0, 'chest master switch is off');
+      r.C.cfg.autoChest = true;
+      await r.clock.advance(1600);
+    }
     await r.pumpMining(); await r.until(() => r.calls('solve_adventure_event').length > 0 && r.C.miningRuntime.pending === false);
     return r;
   }
@@ -426,9 +432,9 @@ test('Official resource table names mining stats without resource_info', () => {
   const r = runtime(); r.tables.set('resource', [{ ID: 7, name: 'copper' }]); r.C.miningRuntime.resources = { 7: 3 };
   eq(r.C.miningStats().list, [{ id: 7, num: 3, name: 'copper' }]);
 });
-test('Official Creator module set excludes PvP tools and keeps version 1.1.5', () => {
+test('Official Creator module set excludes PvP tools and keeps version 1.1.6', () => {
   const r = runtime();
-  assert.equal(r.api.version, '1.1.5'); assert.equal('pvp_deploy_start' in r.C.ops, false); assert.equal(typeof r.C.ops.daily_step, 'function');
+  assert.equal(r.api.version, '1.1.6'); assert.equal('pvp_deploy_start' in r.C.ops, false); assert.equal(typeof r.C.ops.daily_step, 'function');
 });
 
 export function dailyFixture(extra = {}) {
@@ -546,10 +552,56 @@ test('native recycle daily path reserves inventory and emits real add/finish com
   r.set('query_resource_recycle', { result: 'success', temperature: 0, process: 9900 });
   r.on('add_material', body => { r.resources.set('copper', r.resources.get('copper') - body.materials[0].num); const reply = { result: 'success', temperature: 40, process: 10000, reward_list: [] }; r.set('query_resource_recycle', reply); return reply; });
   r.on('resource_recycle_click_finish', () => { r.set('query_resource_recycle', { result: 'success', temperature: 40, process: 0 }); return { result: 'success', reward_list: [] }; });
-  await task(r, 'daily', { refineOnly: true });
+  assert.equal(r.api.runCmd('start_daily', { refineOnly: true }), true);
+  await r.until(() => r.C.activeTask.refineClickCount > 0);
+  await r.clock.advance(29900);
+  assert.equal(r.calls('resource_recycle_click_finish').length, 0);
+  await r.until(() => r.C.activeTask.status !== 'running');
+  assert.equal(r.api.runCmd('daily_step').error, false);
+  eq(r.calls('resource_recycle_click_finish').map(row => row.body.click_times), [100]);
   eq(r.calls('add_material').map(x => x.body), [{ materials: [{ type: 7, num: 10 }] }]);
   assert.ok(Number.isInteger(r.calls('resource_recycle_click_finish')[0]?.body.click_times)); assert.equal(r.resources.get('copper'), 1000);
   assert.equal(r.calls('resource_recycle').length, 0, 'resource_recycle is not a Creator command');
+});
+test('visible recycle stage receives touches and owns the single settlement', async () => {
+  const r = dailyFixture();
+  r.tables.set('resource', [{ ID: 7, temperature: 20, lower_limit: 1, upper_limit: 10 }]);
+  r.set('query_resource_recycle', { result: 'success', temperature: 10000, process: 10000 });
+  const view = { stage: 'clicking', clicks: 0, node: { activeInHierarchy: true }, rules: { now: r.session.now },
+    touch: { emit(event) {
+      if (event === 'begin' && !view.deadline) view.deadline = r.session.now() + 30;
+      if (event === 'end') view.clicks++;
+    } }
+  };
+  const find = r.C.findComponents;
+  r.C.findComponents = name => name === 'RecycleView' ? [view] : find(name);
+  r.cc.Node = { EventType: { TOUCH_START: 'begin', TOUCH_END: 'end' } };
+  r.api.runCmd('start_daily', { refineOnly: true });
+  await r.until(() => view.deadline);
+  await r.clock.advance(30100);
+  assert.equal(view.clicks, 100);
+  r.set('query_resource_recycle', { result: 'success', temperature: 10, process: 0 });
+  await r.until(() => r.C.activeTask.status !== 'running');
+  assert.equal(r.api.runCmd('daily_step').error, false);
+  assert.equal(r.calls('resource_recycle_click_finish').length, 0);
+});
+test('exhausted escort clears the scheduled trip even when purchase is unavailable', async () => {
+  for (const paid of [false, true]) {
+    const r = dailyFixture();
+    r.C.cfg.cartBuyEscort = paid;
+    r.resources.set('blood_diamond', 0);
+    for (const key of ['tramcar', 'tramcar_buy_escort', 'tramcar_buy_rob']) r.tables.set(key, [{ ID: 1, cost: 100 }]);
+    r.modules.set('EscortRules', { EscortRules: class {
+      query() { return { id: 'query', name: 'query_escort_info', body: {}, readonly: true }; }
+    } });
+    r.set('query_escort_info', { escort_info: { status: 1, tramcar_id: 1 } });
+    r.set('query_escort_times', { escort_times: { remain_escort: 0, buy_escort: 0 } });
+    const result = await task(r, 'escort_followup');
+    assert.equal(result.harvest.escort.seconds, 0);
+    assert.equal(result.cartReview.pending, false);
+    assert.equal(r.calls('escort_start').length + r.calls('escort_buy_escort_times').length, 0);
+    if (paid) assert.match(result.message, /血钻不足/);
+  }
 });
 test('native recycle rejects malformed reward evidence and sends no finish', async () => {
   const r = dailyFixture(); r.resources.set('copper', 1010); r.C.cfg.refineReserve = 1000;
@@ -958,7 +1010,7 @@ test('toggling skipOneDemonKeyChest invalidates cached route to chest 44 and avo
   r.tables.set('mining_dig_info', Array.from(blocks.values()));
   r.set('query_mining_info', snapshot);
   r.on('dig_block', body => ({ result: 'success', cur_position: body.position, dig_count: snapshot.dig_count - 1, dig_endtime: 1 }));
-  Object.assign(r.C.cfg, { enabled: true, autoMine: false, autoChest44: true, skipOneDemonKeyChest: false, autoMiningTnt: true, autoUseMiningBag: false, autoUseEarthHeart: false });
+  Object.assign(r.C.cfg, { enabled: true, autoMine: false, autoChest: true, autoChest44: true, skipOneDemonKeyChest: false, autoMiningTnt: true, autoUseMiningBag: false, autoUseEarthHeart: false });
   r.C.tickOnce(); await flush(); await r.clock.advance(40);
   r.C.tickOnce(); await flush(); await r.until(() => r.calls('dig_block').length === 1 && !r.C.miningRuntime.pending);
   eq(r.calls('dig_block')[0].body.position, { x: 1, y: 0 });
@@ -1033,6 +1085,26 @@ test('free pending random encounter is accepted while costly occupancy encounter
   await r.pumpMining();
   await r.clock.advance(100); await r.pumpMining();
   eq(acceptedFlags, [{ id: 101, accept: true }, { id: 102, accept: false }]);
+});
+test('cooling golem does not count as cleared or indefinitely block reachable exploration', async () => {
+  for (const autoMine of [true, false]) {
+    const r = miningFixture({ info: { golem_num: 1, block_list: [
+      { x: 0, y: 0, kind: 1 }, { x: 1, y: 0, kind: 27 }, { x: 0, y: 1, kind: 2 }
+    ] } });
+    r.C.cfg.autoMine = autoMine;
+    r.tables.set('event', [{ ID: 88 }]);
+    r.on('query_golem_info', body => ({ result: 'success', cur_position: body, event_id: 88, endtime: 0 }));
+    r.set('query_adventure_maze_list', { event_cd_list: [{ id: 88, cd_time: r.session.now() + 120 }] });
+    await r.pumpMining();
+    for (let i = 0; i < 10 && !r.calls('dig_block').length; i++) {
+      await r.clock.advance(1000);
+      await r.pumpMining();
+    }
+    assert.equal(r.C.statsSummary().golem, 0);
+    assert.equal(r.calls('query_golem_info').length, 1);
+    assert.equal(r.calls('solve_adventure_event').length, 0);
+    eq(r.calls('dig_block').map(call => call.body.position), autoMine ? [{ x: 0, y: 1 }] : []);
+  }
 });
 test('unloaded golem_positions requests golem chunk once without hot-looping when loaded', async () => {
   const r = runtime();
@@ -2123,5 +2195,307 @@ test('core C.runPlan post-send suspension keeps account quarantined after reconn
   r.controller.suspended=false;
   const retryErr=await r.C.runPlan({id:'mine.tnt.2',name:'use_tnt',body:{},check:()=>''}).catch(e=>e);
   assert.match(retryErr.message,/本次操作结果未确认/);
+});
+
+test('MiningView.battle hook skips native replay rendering only during active automation with autoSkipBattle', async () => {
+  const r = runtime();
+  const MV = r.modules.get('MiningView').MiningView;
+  let nativeCalls = 0;
+  MV.prototype.battle = async function () { nativeCalls++; };
+  const mv = Object.assign(new MV(), {
+    preparedReward: { receipt: { entries: [{ id: 1 }] } },
+    pendingSolve: true,
+    playing: true,
+    quarryOpen: false,
+    caveOpen: false,
+    map: { active: false },
+    district: { active: false }
+  });
+  r.C.tickOnce();
+  // 1) Active automation + autoSkipBattle: bypass native battle & restore map/district.
+  r.C.cfg.enabled = true;
+  r.C.cfg.autoSkipBattle = true;
+  await mv.battle({ body: { result: 'success' } });
+  assert.equal(nativeCalls, 0);
+  assert.equal(mv.preparedReward, undefined);
+  assert.equal(mv.pendingSolve, false);
+  assert.equal(mv.playing, false);
+  assert.equal(mv.map.active, true);
+  assert.equal(mv.district.active, true);
+  // 2) Do not clobber map/district while quarry or cave overlay is open.
+  mv.quarryOpen = true;
+  mv.map.active = false;
+  mv.district.active = false;
+  await mv.battle({ body: { result: 'success' } });
+  assert.equal(nativeCalls, 0);
+  assert.equal(mv.map.active, false);
+  assert.equal(mv.district.active, false);
+  // 3) Disabled autoSkipBattle or idle automation preserves native battle replay.
+  r.C.cfg.autoSkipBattle = false;
+  await mv.battle({ body: { result: 'success' } });
+  assert.equal(nativeCalls, 1);
+  r.C.cfg.autoSkipBattle = true;
+  r.C.cfg.enabled = false;
+  await mv.battle({ body: { result: 'success' } });
+  assert.equal(nativeCalls, 2);
+});
+
+function mountedWorldMiningFixture(tileList, extraInfo = {}) {
+  const r = runtime({ resources: { gold_coin: 100000 } });
+  descriptorController(r);
+  r.modules.set('MiningWorld', null);
+  r.modules.set('MiningStream', null);
+  const rows = [
+    { ID: 1, collect_type: 0, destroy_level: 0, need_time1: 0 },
+    { ID: 2, collect_type: 0, destroy_level: 1, need_time1: 1 },
+    { ID: 27, collect_type: 2, destroy_level: 1, need_time1: 0 },
+    { ID: 40, collect_type: 5, destroy_level: 1, need_time1: 0 }
+  ];
+  r.tables.set('mining_dig_info', rows);
+  r.C.tables.mining_dig_info = rows;
+  if (r.C.tableMerges) delete r.C.tableMerges.mining_dig_info;
+  r.tables.set('mining_pickaxe', [{ ID: 1, efficiency: 1, destroy_level: 10 }]);
+  r.tables.set('event', [{ ID: 88, need_resource_id: '1', need_num: '100' }]);
+  r.tables.set('resource', [{ ID: 1, name: 'gold_coin' }]);
+  r.set('query_resource_list', { result: 'success' });
+  r.set('query_adventure_maze_list', { result: 'success', event_cd_list: [], event_fail_time_list: [] });
+  r.set('query_bag_info', { result: 'success', max_count: 30, item_list: [] });
+  r.set('query_troop_info', { result: 'success' });
+  r.set('query_user_base_info', { result: 'success' });
+
+  const serverTiles = new Map(tileList.map(t => [t.x + ':' + t.y, { ...t }]));
+  const info = {
+    result: 'success', cur_position: { x: 0, y: 0 }, cur_block_type: 1,
+    pickaxe_id: 1, dig_count: 30, dig_max_count: 50, golem_num: 2, golem_lv: 1,
+    dig_depth: 10, dig_endtime: 0, refresh_time: 1, ...extraInfo
+  };
+  r.set('query_mining_info', info);
+
+  let reqSeq = 0;
+  const stream = {
+    tiles: new Map(tileList.map(t => [t.x + ':' + t.y, { ...t }])),
+    events: [],
+    regionsLoaded: true,
+    reset() { this.tiles.clear(); this.regionsLoaded = false; },
+    set(x, y, kind) { this.tiles.set(x + ':' + y, { x, y, kind }); },
+    loaded() { return this.regionsLoaded; },
+    expire() {},
+    fail() {},
+    request(pos) { return { request_id: ++reqSeq, left: pos.x - 20, right: pos.x + 20, top: pos.y - 20, bottom: pos.y + 20 }; },
+    receive(ret) {
+      this.regionsLoaded = true;
+      for (const b of ret.block_list || []) this.set(b.x, b.y, b.kind);
+    }
+  };
+  const world = {
+    generation: 1,
+    animationUntil: 0,
+    snapshot: plain(info),
+    stream,
+    event: null,
+    pendingOre: () => false,
+    recovery: () => ({ count: world.snapshot.dig_count }),
+    consume() {
+      const latest = r.data.get('query_mining_info_ret');
+      if (latest) {
+        world.snapshot = plain(latest);
+        // Mirror native MiningWorld.acceptSnapshot: re-seed cur_position into stream.tiles
+        // even when stream.regionsLoaded is false after solveMonster.validate() reset.
+        stream.set(world.snapshot.cur_position.x, world.snapshot.cur_position.y, world.snapshot.cur_block_type || 1);
+      }
+    },
+    queryMonster(pos) {
+      return {
+        id: 'mining.event.query', name: 'query_golem_info', body: { x: pos.x, y: pos.y }, readonly: true,
+        validate(res) { world.event = { id: res.event_id, position: { x: pos.x, y: pos.y }, kind: serverTiles.get(pos.x + ':' + pos.y)?.kind || 27, generation: world.generation, deadline: res.endtime || 0 }; }
+      };
+    },
+    prepareMonster() {
+      const ev = world.event;
+      const isChest = ev.kind === 40;
+      return {
+        id: 'mining.event.prepare', name: 'dig_block',
+        body: { position: { x: ev.position.x, y: ev.position.y }, open_random_event: true },
+        reads: isChest
+          ? [{ name: 'query_mining_info', body: {} }, { name: 'query_resource_list', body: {} }, { name: 'query_bag_info', body: {} }, { name: 'query_troop_info', body: {} }]
+          : [{ name: 'query_resource_list', body: {} }, { name: 'query_user_base_info', body: {} }, { name: 'query_bag_info', body: {} }, { name: 'query_troop_info', body: {} }],
+        validate() {
+          world.snapshot.cur_position = { ...ev.position };
+          if (isChest) {
+            stream.set(ev.position.x, ev.position.y, 1);
+            world.snapshot.cur_block_type = 1;
+          }
+        }
+      };
+    },
+    solveMonster() {
+      const ev = world.event;
+      return {
+        id: 'mining.event.solve.' + ev.id, name: 'solve_adventure_event', body: { event_id: ev.id },
+        reads: [
+          { name: 'query_mining_info', body: {} },
+          { name: 'query_resource_list', body: {} },
+          { name: 'query_adventure_maze_list', body: {} },
+          { name: 'query_bag_info', body: {} },
+          { name: 'query_troop_info', body: {} },
+          { name: 'query_user_base_info', body: {} }
+        ],
+        validate() { stream.reset(); world.animationUntil = 0; }
+      };
+    }
+  };
+  r.miningView.world = world;
+  Object.assign(r.C.cfg, {
+    enabled: true, autoMine: true, autoGolem: true, autoBoss: false,
+    autoChest: true, autoChest40: true, autoUseMiningBag: false, autoUseEarthHeart: false, autoEnter: false
+  });
+  r.on('query_golem_info', body => ({ result: 'success', cur_position: body, event_id: 88, endtime: 0 }));
+  r.on('dig_block', body => {
+    const k = body.position.x + ':' + body.position.y;
+    const prev = serverTiles.get(k);
+    info.cur_position = { ...body.position };
+    info.dig_count--;
+    if (prev && prev.kind === 40) {
+      serverTiles.set(k, { ...body.position, kind: 1 });
+      info.cur_block_type = 1;
+    } else {
+      info.cur_block_type = prev ? prev.kind : 27;
+    }
+    r.set('query_mining_info', info);
+    return { result: 'success', cur_position: body.position, block_list: [] };
+  });
+  r.on('solve_adventure_event', body => {
+    const p = info.cur_position;
+    serverTiles.set(p.x + ':' + p.y, { ...p, kind: 1 });
+    info.cur_block_type = 1;
+    info.golem_num = Math.max(0, info.golem_num - 1);
+    r.set('query_mining_info', info);
+    return { result: 'success', event_id: body.event_id, is_winner: true };
+  });
+  r.on('query_mining_block_info', body => ({
+    result: 'success', request_id: body.request_id, block_list: Array.from(serverTiles.values())
+  }));
+  return { r, world, stream, info, serverTiles };
+}
+
+test('golem transition strips prepareMonster reads, reloads region in the same turn, and skips warm pre-reads', async () => {
+  const { r, stream } = mountedWorldMiningFixture([
+    { x: 0, y: 0, kind: 1 }, { x: 1, y: 0, kind: 27 }, { x: 2, y: 0, kind: 27 }
+  ], { golem_num: 2 });
+  // Initial sync tick (query_mining_info).
+  r.C.tickOnce(); await flush(); await r.until(() => !r.C.miningRuntime.pending);
+  await r.clock.advance(40);
+  // Golem #1: single eventTarget turn.
+  const start1 = r.packets.length;
+  r.C.tickOnce(); await flush(); await r.until(() => !r.C.miningRuntime.pending);
+  const cmds1 = r.packets.slice(start1).map(p => p.command);
+  const digIdx1 = cmds1.indexOf('dig_block'), solveIdx1 = cmds1.indexOf('solve_adventure_event');
+  assert.ok(digIdx1 >= 0 && solveIdx1 > digIdx1, 'golem #1 must run dig_block then solve_adventure_event');
+  // Opt #2: zero redundant prepareMonster.reads between dig_block and solve_adventure_event.
+  assert.deepEqual(cmds1.slice(digIdx1 + 1, solveIdx1), [], 'prepareMonster.reads must be stripped before solveMonster');
+  // Opt #4: region() reloads inside the same eventTarget turn even though consumeWorld re-seeded cur_position.
+  assert.ok(cmds1.slice(solveIdx1 + 1).includes('query_mining_block_info'), 'region must reload in the same turn after solveMonster');
+  assert.equal(stream.loaded(), true, 'stream must already be loaded before the next tick');
+  assert.ok(stream.tiles.size >= 3, 'all 40x40 tiles should be populated in the same turn');
+
+  // Golem #2 (within 60s warm cache): Opt #1 must skip all 3 serial pre-reads before dig_block.
+  await r.clock.advance(100);
+  const start2 = r.packets.length;
+  r.C.tickOnce(); await flush(); await r.until(() => !r.C.miningRuntime.pending);
+  const cmds2 = r.packets.slice(start2).map(p => p.command);
+  const qIdx2 = cmds2.indexOf('query_golem_info'), digIdx2 = cmds2.indexOf('dig_block');
+  assert.ok(qIdx2 >= 0 && digIdx2 > qIdx2, 'golem #2 must run query_golem_info then dig_block');
+  assert.deepEqual(cmds2.slice(qIdx2 + 1, digIdx2), [], 'warm cache must skip maze/bag/resource pre-reads before dig_block');
+  assert.equal(r.C.statsSummary().golem, 2);
+
+  // Safety check: when cached bag free slots drop below 8, Opt #1 must still refresh query_bag_info.
+  r.set('query_bag_info', { result: 'success', max_count: 10, item_list: [1, 2, 3] });
+  r.miningView.world.snapshot.golem_num = 1;
+  r.data.get('query_mining_info_ret').golem_num = 1;
+  stream.set(3, 0, 27);
+  await r.clock.advance(100);
+  const start3 = r.packets.length;
+  r.C.tickOnce(); await flush(); await r.until(() => !r.C.miningRuntime.pending);
+  const cmds3 = r.packets.slice(start3).map(p => p.command);
+  const qIdx3 = cmds3.indexOf('query_golem_info'), digIdx3 = cmds3.indexOf('dig_block');
+  assert.ok(cmds3.slice(qIdx3 + 1, digIdx3).includes('query_bag_info'), 'low free bag space must still refresh query_bag_info');
+});
+
+test('chest transition drops query_troop_info from prepareMonster.reads and skips redundant post-chest query', async () => {
+  const { r } = mountedWorldMiningFixture([
+    { x: 0, y: 0, kind: 1 }, { x: 1, y: 0, kind: 40 }
+  ], { golem_num: 0 });
+  // Initial sync tick.
+  r.C.tickOnce(); await flush(); await r.until(() => !r.C.miningRuntime.pending);
+  await r.clock.advance(40);
+  const start = r.packets.length;
+  r.C.tickOnce(); await flush(); await r.until(() => !r.C.miningRuntime.pending);
+  const cmds = r.packets.slice(start).map(p => p.command);
+  assert.equal(cmds.filter(c => c === 'dig_block').length, 1);
+  assert.equal(cmds.filter(c => c === 'solve_adventure_event').length, 0);
+  assert.equal(cmds.filter(c => c === 'query_troop_info').length, 0, 'chest prepareMonster must drop cached query_troop_info');
+  assert.equal(cmds.filter(c => c === 'query_mining_info').length, 1, 'chest must rely on prepareMonster read without extra query()');
+  assert.equal(r.C.statsSummary().chest, 1);
+});
+
+test('cachedPlan retains route across non-priority fog reveals and hands off directly to eventTarget', async () => {
+  const r = miningFixture({
+    info: { golem_num: 1, block_list: [{ x: 0, y: 0, kind: 1 }, { x: 1, y: 0, kind: 2 }, { x: 2, y: 0, kind: 27 }] }
+  });
+  r.tables.set('event', [{ ID: 88, need_resource_id: '', need_num: '' }]);
+  for (const name of ['query_adventure_maze_list', 'query_resource_list', 'query_troop_info', 'query_user_base_info']) r.set(name, {});
+  r.on('query_golem_info', body => ({ result: 'success', cur_position: body, event_id: 88, endtime: 0 }));
+  r.on('solve_adventure_event', { result: 'success', event_id: 88, is_winner: true });
+  r.on('dig_block', body => {
+    r.info.cur_position = body.position;
+    r.info.cur_block_type = 1;
+    r.info.dig_count--;
+    // Digging (1,0) reveals a benign dirt cell (1,1) in native wire string format, growing tiles().size from 3 to 4.
+    const revealed = body.position.x === 1 && body.position.y === 0
+      ? '1,0,1|1,1,2|'
+      : `${body.position.x},${body.position.y},1|`;
+    r.info.block_list = revealed;
+    r.set('query_mining_info', r.info);
+    return { result: 'success', cur_position: body.position, block_list: revealed };
+  });
+  Object.assign(r.C.cfg, { enabled: true, autoMine: true, autoGolem: true, autoBoss: false });
+  // Tick 1: initial query.
+  r.C.tickOnce(); await flush(); await r.until(() => !r.C.miningRuntime.pending);
+  // Tick 2: route to (2,0) via 1-stone tunnel (1,0) -> saves cachedPlan & keeps it alive across reveal of (1,1).
+  await r.clock.advance(40);
+  r.C.tickOnce(); await flush(); await r.until(() => !r.C.miningRuntime.pending);
+  assert.equal(r.calls('dig_block').length, 1);
+  assert.ok(r.C.miningRuntime.cachedPlan, '1-step event route must persist in cachedPlan');
+  assert.equal(r.C.miningRuntime.cachedPlan.tilesSize, 4, 'non-priority reveal must refresh cachedPlan.tilesSize');
+  // Tick 3: direct cachedPlan handoff to eventTarget without falling back to searchRoutes.
+  let fallbackSearchCalled = false;
+  r.C.miningRuntime.search = { next() { fallbackSearchCalled = true; return { done: true, value: null }; } };
+  r.C.miningRuntime.searchGeneration = r.C.miningRuntime.generation;
+  await r.clock.advance(40);
+  r.C.tickOnce(); await flush(); await r.until(() => !r.C.miningRuntime.pending);
+  assert.equal(fallbackSearchCalled, false, 'direct cachedPlan handoff must skip searchRoutes');
+  assert.equal(r.calls('query_golem_info').length, 1);
+  assert.equal(r.calls('solve_adventure_event').length, 1);
+  assert.equal(r.C.miningRuntime.route.cuts, 0);
+  assert.equal(r.C.statsSummary().golem, 1);
+
+  // Safety check: revealing an equal/higher-priority target (another golem) must still invalidate cachedPlan.
+  const r2 = miningFixture({
+    info: { golem_num: 2, block_list: [{ x: 0, y: 0, kind: 1 }, { x: 1, y: 0, kind: 2 }, { x: 2, y: 0, kind: 27 }] }
+  });
+  r2.on('dig_block', body => {
+    r2.info.cur_position = body.position;
+    r2.info.cur_block_type = 1;
+    r2.info.dig_count--;
+    const revealed = [{ x: 1, y: 0, kind: 1 }, { x: 1, y: 1, kind: 27 }];
+    r2.info.block_list = revealed;
+    r2.set('query_mining_info', r2.info);
+    return { result: 'success', cur_position: body.position, block_list: revealed };
+  });
+  Object.assign(r2.C.cfg, { enabled: true, autoMine: true, autoGolem: true, autoBoss: false });
+  r2.C.tickOnce(); await flush(); await r2.until(() => !r2.C.miningRuntime.pending);
+  await r2.clock.advance(40);
+  r2.C.tickOnce(); await flush(); await r2.until(() => !r2.C.miningRuntime.pending);
+  assert.equal(r2.C.miningRuntime.cachedPlan, null, 'revealing another golem must invalidate cachedPlan');
 });
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await runTests(tests, 'Creator adapter');

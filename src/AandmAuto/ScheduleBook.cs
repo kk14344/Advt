@@ -51,7 +51,7 @@ namespace AandmAuto
         }
         public IEnumerable<DateTime> Occurrences(DateTime after,DateTime now)
         {
-            DateTime start=now.AddMinutes(-MaxWaitMinutes);if(after>start)start=after;
+            DateTime start=now.AddMinutes(-MaxWaitMinutes).AddTicks(-1);if(after>start)start=after;
             if(Kind=="interval"){
                 DateTime anchor;if(!DateTime.TryParse(Anchor,CultureInfo.InvariantCulture,DateTimeStyles.RoundtripKind,out anchor))anchor=now.Date;
                 double interval=Math.Max(1,IntervalMinutes);long n=Math.Max(0,(long)Math.Floor((start-anchor).TotalMinutes/interval)+1);
@@ -327,6 +327,12 @@ namespace AandmAuto
                 if(Environment.GetEnvironmentVariable(smokeFlags[i])=="1")return true;
             }
             return false;
+        }
+        internal static bool HasWindowsTask(string suffix){
+            if(ShouldSkipWindowsTaskRegistration())return true;
+            string sid=System.Security.Principal.WindowsIdentity.GetCurrent().User.Value;
+            string name=ScheduleSettings.WindowsTaskName(sid,AppPaths.BaseRoot,AppPaths.ProfileId)+suffix;
+            return RunSchtasks("/Query /TN \""+name+"\" /FO CSV /NH",3000)!=null;
         }
         internal static void CleanupOrphanWindowsTasks(){
             if(ShouldSkipWindowsTaskRegistration())return;

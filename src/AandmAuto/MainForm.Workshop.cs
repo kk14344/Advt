@@ -50,6 +50,7 @@ if (!await InitializeCreatorTaskAsync("start_workshop", new { mode = workshopMod
 			catch (Exception ex)
 			{
 				if (generation != taskGeneration) return;
+				MarkScheduledStepForReview();
 				AddLog("工坊任务失败：" + ex.Message, RedColor);
 				StopWorkshop();
 			}
@@ -84,6 +85,7 @@ if (!await InitializeCreatorTaskAsync("start_workshop", new { mode = workshopMod
 				RecordWorkshopBlock(result);
 				if (GetBool(result, "done"))
 				{
+					if (GetBool(result, "error") || GetBool(result, "partial")) MarkScheduledStepForReview();
 					AddLog(message, GetBool(result, "error") ? RedColor : (GetBool(result, "partial") ? YellowColor : GreenColor));
 					NotifyTaskDone(workshopMode == "both" ? "工坊" : (workshopMode == "collect" ? "收取工坊" : "生产工坊"), message);
 					StopWorkshop();
@@ -104,6 +106,7 @@ if (!await InitializeCreatorTaskAsync("start_workshop", new { mode = workshopMod
 			catch (Exception ex)
 			{
 				if (generation != taskGeneration) return;
+				MarkScheduledStepForReview();
 				AddLog("工坊任务失败：" + ex.Message, RedColor);
 				StopWorkshop();
 			}
@@ -175,6 +178,7 @@ if (!await InitializeCreatorTaskAsync("start_guild_boss", new { count = count })
 			catch (Exception ex)
 			{
 				if (generation != taskGeneration) return;
+				MarkScheduledStepForReview();
 				AddLog("工会首领任务失败：" + ex.Message, RedColor);
 				StopGuild();
 			}
@@ -205,11 +209,14 @@ if (!await InitializeCreatorTaskAsync("start_guild_boss", new { count = count })
 				}
 				string message = GetString(result, "message");
 				bool waiting = GetBool(result, "wait");
+				RecordGuildBossDone(result);
 				ReportTaskMessage(message, waiting);
 				if (GetBool(result, "done"))
 				{
+					if (GetBool(result, "error") || GetBool(result, "partial")) MarkScheduledStepForReview();
 					AddLog(message, GetBool(result, "error") ? RedColor : (GetBool(result, "partial") ? YellowColor : GreenColor));
-					NotifyTaskDone("工会首领", message);
+					RecordTaskReview("公会首领", message);
+					NotifyTaskDone("公会首领", message);
 					StopGuild();
 					return;
 				}
@@ -228,6 +235,7 @@ if (!await InitializeCreatorTaskAsync("start_guild_boss", new { count = count })
 			catch (Exception ex)
 			{
 				if (generation != taskGeneration) return;
+				MarkScheduledStepForReview();
 				AddLog("工会首领任务失败：" + ex.Message, RedColor);
 				StopGuild();
 			}

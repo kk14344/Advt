@@ -10,6 +10,14 @@ namespace AandmAuto {
   private ScheduleRun activeSchedule;
   private bool restoreScheduleCheckpoint;
   private int scheduledStepPage;
+  private bool scheduledStepNeedsReview;
+  private void MarkScheduledStepForReview(){
+   if(scheduleActive && scheduleBook.Checkpoint!=null && scheduleBook.Checkpoint.StepInFlight)scheduledStepNeedsReview=true;
+  }
+  private static bool SharesCheckinSlot(ScheduleRun run,DateTime utcNow){
+   return run!=null && run.Due.ToUniversalTime()==ScheduleBook.CheckinSlotUtc(utcNow)
+    && run.Steps!=null && run.Steps.Exists(step=>step.Task=="daily");
+  }
   private DateTime scheduledStepUntil=DateTime.MinValue;
   private DateTime nextScheduleProbeUtc=DateTime.MinValue;
   private DateTime harvestRegistrationRetryUtc=DateTime.MaxValue;
@@ -90,9 +98,10 @@ namespace AandmAuto {
    try{ScheduleBook.UpdateHarvestWindowsTask(scheduleBook,DataRoot(),Application.ExecutablePath);}
    catch(Exception ex){harvestRegistrationRetryUtc=DateTime.UtcNow.AddMinutes(1);AddLog("续跑计划已保存，Windows 定时启动登记失败："+ex.Message,YellowColor);}
   }
-  private bool CurrentScheduleLaunchPath(string file){
+  private bool CurrentScheduleLaunchPath(string file,string suffix){
    string path=Path.Combine(DataRoot(),file);
-   return File.Exists(path)&&File.ReadAllText(path).IndexOf("<Command>"+System.Security.SecurityElement.Escape(Application.ExecutablePath)+"</Command>",StringComparison.OrdinalIgnoreCase)>=0;
+   if(!File.Exists(path)||!string.Equals(ScheduleBook.ExtractTaskCommand(File.ReadAllText(path)),Application.ExecutablePath,StringComparison.OrdinalIgnoreCase))return false;
+   return ScheduleBook.HasWindowsTask(suffix);
   }
   private void RecordHarvestUpdates(Dictionary<string,object> result){
    object raw;
@@ -124,7 +133,7 @@ namespace AandmAuto {
   private void SyncCheckinWindowsTask(){
    checkinRegistrationRetryUtc=DateTime.MaxValue;
    try{ScheduleBook.UpdateCheckinWindowsTask(scheduleBook,DataRoot(),Application.ExecutablePath);}
-   catch(Exception ex){checkinRegistrationRetryUtc=DateTime.UtcNow.AddMinutes(1);AddLog("Windows 自动签到登记失败："+ex.Message,YellowColor);}
+   catch(Exception ex){checkinRegistrationRetryUtc=DateTime.UtcNow.AddMinutes(1);AddLog("Windows 定时日常登记失败："+ex.Message,YellowColor);}
   }
   private void CloseFinishedSchedule(){
    if(!Program.ScheduledLaunch||keepScheduledWindowOpen||WindowState!=FormWindowState.Minimized)return;
@@ -159,13 +168,26 @@ namespace AandmAuto {
     DateTime utcNow=now.ToUniversalTime();
     if(refreshSchedulePath){
      refreshSchedulePath=false;
+     var current=scheduleBook;
+     bool checkHarvest=current.Harvest.Exists(r=>current.EnabledHarvest(r.Task));
+     bool checkMain=current.LaunchWhenClosed&&current.Plans.Exists(p=>p.Enabled);
+     bool checkDaily=current.AutoCheckin;
+     bool haveHarvest=false,haveMain=false,haveDaily=false;
+     await Task.Run(delegate{
+      if(checkHarvest)haveHarvest=CurrentScheduleLaunchPath("windows-harvest-task.xml","-Harvest");
+      if(checkDaily)haveDaily=CurrentScheduleLaunchPath(CheckinTaskFile,"-Checkin");
+      if(checkMain)haveMain=CurrentScheduleLaunchPath("windows-task.xml","");
+     });
+     if(IsDisposed||Disposing)return;
+     if(current!=scheduleBook){refreshSchedulePath=true;return;}
+     now=DateTime.Now;utcNow=now.ToUniversalTime();
      bool needHarvest=scheduleBook.Harvest.Exists(r=>scheduleBook.EnabledHarvest(r.Task));
-     if(needHarvest&&!CurrentScheduleLaunchPath("windows-harvest-task.xml"))SyncHarvestWindowsTask();
+     if(needHarvest&&!haveHarvest)SyncHarvestWindowsTask();
      else if(!needHarvest&&File.Exists(Path.Combine(DataRoot(),"windows-harvest-task.xml")))SyncHarvestWindowsTask();
-     if(scheduleBook.AutoCheckin&&!CurrentScheduleLaunchPath(CheckinTaskFile))SyncCheckinWindowsTask();
+     if(scheduleBook.AutoCheckin&&!haveDaily)SyncCheckinWindowsTask();
      else if(!scheduleBook.AutoCheckin&&File.Exists(Path.Combine(DataRoot(),CheckinTaskFile)))SyncCheckinWindowsTask();
      bool needMain=scheduleBook.LaunchWhenClosed&&scheduleBook.Plans.Exists(p=>p.Enabled);
-     if(needMain&&!CurrentScheduleLaunchPath("windows-task.xml"))
+     if(needMain&&!haveMain)
       ScheduleBook.UpdateWindowsTask(scheduleBook,DataRoot(),Application.ExecutablePath);
      else if(!needMain&&File.Exists(Path.Combine(DataRoot(),"windows-task.xml")))
       ScheduleBook.UpdateWindowsTask(scheduleBook,DataRoot(),Application.ExecutablePath);
@@ -181,16 +203,21 @@ namespace AandmAuto {
     if(scheduleBook.CollectDue(now))SaveSchedule();
     bool expired=false;for(int n=scheduleBook.Pending.Count-1;n>=0;n--)if(scheduleBook.Pending[n].Expired(now)){AddLog(scheduleBook.Pending[n].Name+"等待超时，本轮跳过。",YellowColor);scheduleBook.Pending.RemoveAt(n);expired=true;}if(expired)SaveSchedule();
     if(scheduleActive){
-     if(scheduledStepUntil!=DateTime.MinValue&&now>=scheduledStepUntil){scheduledStepUntil=DateTime.MinValue;await StopCurrentTasksAsync();return;}
+     if(scheduledStepUntil!=DateTime.MinValue&&now>=scheduledStepUntil&&AnyTaskRunning()){
+      scheduledStepUntil=DateTime.MinValue;
+      var timedStep=activeSchedule.Steps[scheduleBook.Checkpoint.NextStep-1];
+      if(timedStep.Task!="autoMine"&&timedStep.Task!="push"&&timedStep.Task!="runeLoop")MarkScheduledStepForReview();
+      await StopCurrentTasksAsync();return;
+     }
      if(AnyTaskRunning())return;
      scheduledStepUntil=DateTime.MinValue;
      var checkpoint=scheduleBook.Checkpoint;
      if(checkpoint.StepInFlight){
-      bool pageChanged=scheduledStepPage!=pageGeneration;
+      bool needsReview=scheduledStepPage!=pageGeneration||scheduledStepNeedsReview;
       checkpoint.StepInFlight=false;
-      if(pageChanged)checkpoint.NeedsReview++;
-      try{SaveSchedule();}catch{checkpoint.StepInFlight=true;if(pageChanged)checkpoint.NeedsReview--;throw;}
-      if(pageChanged)AddLog(activeSchedule.Name+" · "+activeSchedule.Steps[checkpoint.NextStep-1]+"页面已重载，结算待核对。",YellowColor);
+      if(needsReview)checkpoint.NeedsReview++;
+      try{SaveSchedule();}catch{checkpoint.StepInFlight=true;if(needsReview)checkpoint.NeedsReview--;throw;}
+      if(needsReview)AddLog(activeSchedule.Name+" · "+activeSchedule.Steps[checkpoint.NextStep-1]+"未完整执行，结算待核对。",YellowColor);
      }
      if(checkpoint.NextStep>=activeSchedule.Steps.Count){
       scheduleBook.Checkpoint=null;
@@ -209,12 +236,20 @@ namespace AandmAuto {
      if(stepGeneration!=taskGeneration||stepPage!=pageGeneration||AnyTaskRunning()||scheduleBook.Checkpoint!=checkpoint)return;
      if(stepAccount!=checkpoint.Account)return;
      var step=activeSchedule.Steps[checkpoint.NextStep];
-     checkpoint.NextStep++;checkpoint.StepInFlight=true;scheduledStepPage=pageGeneration;
-     try{SaveSchedule();}catch{checkpoint.NextStep--;checkpoint.StepInFlight=false;throw;}
+     // Persist a shared slot and the in-flight step atomically. Never replay an uncertain write.
+     bool sharedSlot=step.Task=="daily"&&scheduleBook.CheckinDue(utcNow)&&SharesCheckinSlot(activeSchedule,utcNow);
+     long previousSlot=scheduleBook.LastCheckinSlot;
+     if(sharedSlot)scheduleBook.LastCheckinSlot=ScheduleBook.CheckinSlotUtc(utcNow).Ticks;
+     checkpoint.NextStep++;checkpoint.StepInFlight=true;scheduledStepPage=pageGeneration;scheduledStepNeedsReview=false;
+     try{SaveSchedule();}catch{scheduleBook.LastCheckinSlot=previousSlot;checkpoint.NextStep--;checkpoint.StepInFlight=false;throw;}
      AddLog(activeSchedule.Name+"："+step,BlueColor);
      if(step.Minutes>0)scheduledStepUntil=now.AddMinutes(step.Minutes);
      scheduledIdleCloseAtUtc=DateTime.MaxValue;
-     await StartAssistantTaskAsync(step.Task);return;
+     try{
+      if(sharedSlot)await StartDailyAsync(false,scheduledCheckin:true);
+      else await StartAssistantTaskAsync(step.Task);
+     }catch{MarkScheduledStepForReview();throw;}
+     return;
     }
     if(!coreReady||AnyTaskRunning()||utcNow<nextScheduleProbeUtc)return;
     if(!restoreScheduleCheckpoint&&scheduleBook.Pending.Count==0&&scheduleBook.DueHarvest(utcNow)==null&&!scheduleBook.CheckinDue(utcNow)){
@@ -238,7 +273,8 @@ namespace AandmAuto {
      AddLog(activeSchedule.Name+"已恢复定时断点。",BlueColor);
      return;
     }
-    if(!string.IsNullOrEmpty(account)&&account!="0"&&scheduleBook.CheckinDue(utcNow)){
+    if(!string.IsNullOrEmpty(account)&&account!="0"&&scheduleBook.CheckinDue(utcNow)
+     &&!scheduleBook.Pending.Exists(run=>SharesCheckinSlot(run,utcNow))){
      long previous=scheduleBook.LastCheckinSlot;
      scheduleBook.LastCheckinSlot=ScheduleBook.CheckinSlotUtc(utcNow).Ticks;
      try{SaveSchedule();}catch{scheduleBook.LastCheckinSlot=previous;throw;}
@@ -250,12 +286,14 @@ namespace AandmAuto {
     if(harvest!=null&&(scheduleBook.Pending.Count==0||harvest.DueUtc<=scheduleBook.Pending[0].Due.ToUniversalTime())){
      nextScheduleProbeUtc=utcNow.AddSeconds(15);
      AddLog(harvest.Label+(harvest.Task=="refine"?"到点，核对游戏过热度。":"到点，开始收取并安排下一轮。"),BlueColor);
-     if(harvest.Task=="mine")await StartMineAsync(true);
-     else if(harvest.Task=="refine"){
+     if(harvest.Task=="mine"||harvest.Task=="refine"){
       // Leave a recovery time if login drops or a server read never returns.
+      var previousDue=harvest.DueUtc;
       harvest.DueUtc=utcNow.AddMinutes(15);
-      SaveSchedule();SyncHarvestWindowsTask();
-      await StartDailyAsync(false,refineFollowup:true);
+      try{SaveSchedule();}catch{harvest.DueUtc=previousDue;throw;}
+      SyncHarvestWindowsTask();
+      if(harvest.Task=="mine")await StartMineAsync(true);
+      else await StartDailyAsync(false,refineFollowup:true);
      }else {
       // Consume this account's expired trip before dispatch. Only a new
       // in-transit receipt can schedule a subsequent pickup.
@@ -283,13 +321,14 @@ namespace AandmAuto {
    finally{scheduleBusy=false;}
   }
   private async Task<string> ReadScheduleAccountAsync(){
+   if(injectedPage!=pageGeneration)return "";
    object account = await InvokeCreatorDecodedAsync("harvest_account", null);
    var state = account as Dictionary<string,object>;
    if(state == null)return account as string ?? "";
    return GetBool(state,"ready") ? GetString(state,"userId") : "";
   }
   private async Task StartAssistantTaskAsync(string id){
-   switch(id){case "daily":BtnDaily_Click(this,EventArgs.Empty);break;case "arena":BtnArena_Click(this,EventArgs.Empty);break;case "void":BtnVoid_Click(this,EventArgs.Empty);break;case "mine":BtnMine_Click(this,EventArgs.Empty);break;
+   switch(id){case "daily":await StartDailyAsync(false);break;case "arena":BtnArena_Click(this,EventArgs.Empty);break;case "void":BtnVoid_Click(this,EventArgs.Empty);break;case "mine":await StartMineAsync(false);break;
     case "workshop":await StartWorkshopAsync("both");break;case "collect":await StartWorkshopAsync("collect");break;case "produce":await StartWorkshopAsync("produce");break;case "guild":await StartGuildAsync(GetNumberOption("guildBossCount",3));break;
     case "rune":await StartGrowthAsync("rune",false);break;case "runeLoop":await StartGrowthAsync("rune",true);break;case "destiny":await StartGrowthAsync("destiny");break;case "miningBoss":await StartGrowthAsync("miningBoss");break;case "orepacks":await StartGrowthAsync("orepacks");break;case "push":await StartGrowthAsync("push");break;
     case "exchange":await StartVoidExchangeAsync();break;case "autoMine":BtnMain_Click(this,EventArgs.Empty);break;default:throw new ArgumentException("未知助手任务");

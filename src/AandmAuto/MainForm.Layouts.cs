@@ -946,7 +946,7 @@ namespace AandmAuto
 			for (int i = 0; i < 3; i++) mineStack.RowStyles.Add(new RowStyle(SizeType.Percent, 33.333f));
 			lblMinePlan = LineInfoLabel("推荐矿层：等待游戏数据", GoldColor);
 			lblMineSlots = LineInfoLabel("矿队：等待矿山数据", (UiTheme.IsLightTheme || UiTheme.CurrentTheme == UiTheme.ThemeLiquidGlass) ? BlueColor : Color.FromArgb(198, 214, 178));
-			lblStatusSchedule = LineInfoLabel("自动续跑与签到：等待读取", MutedColor);
+			lblStatusSchedule = LineInfoLabel("定时日常：等待读取", MutedColor);
 			mineStack.Controls.Add(lblMinePlan, 0, 0);
 			mineStack.Controls.Add(lblMineSlots, 0, 1);
 			mineStack.Controls.Add(lblStatusSchedule, 0, 2);
@@ -1394,7 +1394,7 @@ namespace AandmAuto
 			table.Controls.Add(new GameHeader { Title = "养成", Hint = "", Dock = DockStyle.Fill, Margin = Padding.Empty }, 0, 8);
 
 			btnRune = GridButton("开始", BtnRune_Click, GameButtonSkin.Green, btnW, btnH);
-			table.Controls.Add(BuildTaskRowC("符文连抽", cGreen, MakeRowLabelC(out lblRowRune, "优先十连 · 自动强化"), btnRune), 0, 9);
+			table.Controls.Add(BuildTaskRowC("符文连抽", cGreen, MakeRowLabelC(out lblRowRune, "每轮优先低等级 · 同级低经验"), btnRune), 0, 9);
 
 			btnDestiny = GridButton("开始", BtnDestiny_Click, GameButtonSkin.Green, btnW, btnH);
 			table.Controls.Add(BuildTaskRowC("宿命强化", cGreen, MakeRowLabelC(out lblRowDestiny, "待命"), btnDestiny), 0, 10);
@@ -1490,7 +1490,7 @@ namespace AandmAuto
 			infoStack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
 			for (int i = 0; i < 3; i++) infoStack.RowStyles.Add(new RowStyle(SizeType.Percent, 33.333f));
 			lblMinePlan = LineInfoLabel("推荐矿层：等待游戏数据", GoldColor);
-			lblStatusSchedule = LineInfoLabel("自动续跑与签到：等待读取", MutedColor);
+			lblStatusSchedule = LineInfoLabel("定时日常：等待读取", MutedColor);
 			lblStatusSchedShort = LineInfoLabel("定时：--", TextColor);
 			infoStack.Controls.Add(lblMinePlan, 0, 0);
 			infoStack.Controls.Add(lblStatusSchedule, 0, 1);
@@ -1880,7 +1880,7 @@ namespace AandmAuto
 					if (slot < bestUtc)
 					{
 						bestUtc = slot;
-						bestName = "自动签到";
+						bestName = "定时日常";
 					}
 				}
 			}
@@ -2115,7 +2115,7 @@ namespace AandmAuto
 			if (lblRowRune != null)
 			{
 				bool active = IsTaskRunning(AssistantTaskKind.Growth) && growthMode == "rune";
-				lblRowRune.Text = active && !string.IsNullOrEmpty(lastTaskMessage) ? lastTaskMessage : "优先十连 · 自动强化";
+				lblRowRune.Text = active && !string.IsNullOrEmpty(lastTaskMessage) ? lastTaskMessage : "每轮优先低等级 · 同级低经验";
 				lblRowRune.ForeColor = active ? GoldColor : MutedColor;
 			}
 			if (lblRowDestiny != null)

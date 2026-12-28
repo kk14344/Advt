@@ -8,6 +8,58 @@ namespace AandmAuto
 {
     internal sealed partial class MainForm
     {
+        // Exercises the normal WebView injection, timers and login commands on about:blank.
+        private async Task RunLoginSmokeAsync()
+        {
+            var started = System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime();
+            string error = null;
+            int worldMs = -1, stableMs = -1;
+            bool cached = Environment.GetEnvironmentVariable("AANDM_LOGIN_CACHED") == "1";
+            try
+            {
+                dailyTaskTimer.Stop();
+                for (int i = 0; i < 200 && injectedPage != pageGeneration; i++) await Task.Delay(50);
+                if (injectedPage != pageGeneration || webView.CoreWebView2.Source != "about:blank")
+                    throw new Exception("Offline page not ready");
+                await ExecuteScriptAsync(@"(function(cached){
+                    var calls=window.__loginCalls=[], s={state:{phase:'authenticating'},auth:{},
+                        serverChoices:[],gateway:{isConnected:false},player:{ownId:'FIXTURE',module:function(){return null;},resources:new Map()}};
+                    function select(){s.auth.openid='fixture';s.serverChoices=[{id:7}];s.state.phase='select-server';}
+                    s.signIn=function(u,p){
+                        calls.push(s.state.phase==='signed-out' && u==='fixture-account' && p==='fixture-password'?'sign':'unexpected');
+                        s.state.phase='authenticating';
+                        return new Promise(function(done){setTimeout(function(){select();done();},150);});
+                    };
+                    s.enter=function(id){
+                        calls.push(s.state.phase==='select-server' && id===7?'enter':'unexpected');
+                        s.state.phase='connecting';
+                        return new Promise(function(done){setTimeout(function(){
+                            s.gateway.isConnected=true;s.state.phase='ready';window.__worldMs=Date.now();done();
+                        },250);});
+                    };
+                    window.__MWA_CREATOR.getApp=function(){return {session:s};};
+                    setTimeout(function(){if(cached)select();else s.state.phase='signed-out';},450);
+                })(" + (cached ? "true" : "false") + ");");
+                for (int i = 0; i < 300; i++)
+                {
+                    await Task.Delay(50);
+                    if (worldMs < 0 && await ExecuteScriptAsync("!!window.__worldMs") == "true")
+                        worldMs = (int)(DateTime.UtcNow - started).TotalMilliseconds;
+                    if (worldMs >= 0 && autoLoginDone && startupLoginPage != pageGeneration) { stableMs = (int)(DateTime.UtcNow - started).TotalMilliseconds; break; }
+                    if (worldMs >= 0 && (DateTime.UtcNow - started).TotalMilliseconds > worldMs + 3000) break;
+                }
+                string expected = cached ? "enter" : "sign,enter";
+                string calls = json.Deserialize<string>(await ExecuteScriptAsync("window.__loginCalls.join(',')"));
+                if (calls != expected || worldMs < 0 || stableMs < 0 || startupLoginPage == pageGeneration) throw new Exception("Unexpected login sequence: " + calls);
+            }
+            catch (Exception ex) { error = ex.Message; }
+            autoLoginEnabled = false;
+            accountUsername = accountPassword = "";
+            File.WriteAllText(Path.Combine(DataRoot(), "login-smoke.json"),
+                json.Serialize(new { passed = error == null, cached = cached, worldMs = worldMs, stableMs = stableMs, error = error }));
+            Close();
+        }
+
         private async Task RunCreatorBridgeSmokeAsync()
         {
             string error = null;
@@ -40,12 +92,88 @@ namespace AandmAuto
                 await ExecuteScriptAsync("for(var i=0;i<120;i++)window.__MWA_CREATOR.audit('in','fixture',{},{});");
                 if (await WriteAuditTailAsync(0, pageGeneration) != 120) throw new Exception("Audit tail lost records above the default page size");
                 checks++;
+                // Run the embedded budget handshake against the fixture session only.
+                if (webView.CoreWebView2.Source != "about:blank" || Environment.GetEnvironmentVariable("AANDM_SMOKE") != "1")
+                    throw new Exception("Shop fixture requires an isolated blank document");
+                shopModeRunning = "buy";
+                activeTask = AssistantTaskKind.Daily;
+                try {
+                    await ExecuteScriptAsync(@"(function(){
+                      let f=window.__fixtureSession, a=window.__MWA_APP;
+                      f.player.ownId='87654000_2'; f.player.resource=()=>2000;
+                      window.__shopWrites=0;
+                      f.gameplay=async function(name,body){
+                        if(name==='query_resource_list')return {blood_diamond:2000};
+                        if(name==='query_merchant')return {reset_time:2000000000,buy_refresh_times:0,order_list:[{
+                          merchant_type:2,order_id:202,need_type1:2,need_num1:1000,is_done:!!window.__shopWrites,
+                          reward_info:[{reward_type:1,param1:10000031,param2:1}]}]};
+                        if(name==='merchant_exchange'){window.__shopWrites++;return {...body,result:'success'};}
+                        throw new Error('Unexpected shop request '+name);
+                      };
+                      a.setOptions({dailyMysteryShop:false,mysteryRefreshLimit:0});
+                      a.setMysteryProducts(['1:10000031']);
+                      a.runCmd('start_daily',{shopMode:'buy'});
+                    })();");
+                    Dictionary<string,object> shopResult=null;
+                    for(int attempt=0;attempt<100;attempt++){
+                        await Task.Delay(50);
+                        shopResult=await InvokeCreatorDecodedAsync("daily_step",null) as Dictionary<string,object>;
+                        if(shopResult==null)continue;
+                        object req;
+                        if(shopResult.TryGetValue("mysteryBudget",out req)){
+                            await ProcessMysteryBudgetAsync(GameUrl, json.Serialize(req));
+                        }
+                        if(GetBool(shopResult,"done"))break;
+                    }
+                    if(shopResult==null || !GetBool(shopResult,"done") || GetBool(shopResult,"error") ||
+                        !GetString(shopResult,"message").Contains("神秘之石") || await ExecuteScriptAsync("window.__shopWrites")!="1")
+                        throw new Exception("Shop purchase fixture failed: "+json.Serialize(shopResult));
+                    var left=MysteryBudgetLedger.Apply(AppPaths.BaseRoot,"87654000_2",SpendDayNow(),"test-limit:3","reserve","refresh",50,0);
+                    if(left.Status!="cap" || left.Remaining!=0) throw new Exception("Shop refresh limit failed");
+                    checks++;
+                } finally {
+                    activeTask=AssistantTaskKind.None;
+                    shopModeRunning=null;
+                }
+                await ExecuteScriptAsync("window.__fixtureSession.player.ownId='FIXTURE';delete window.__fixtureSession.gameplay;delete window.__fixtureSession.player.resource;");
                 string captureDir = Path.Combine(DataRoot(), "creator-capture-fixture");
                 Environment.SetEnvironmentVariable("AANDM_CAPTURE_DIR", captureDir);
+                bool wasMinimized = IsMinimizedOrHostMinimized();
+                await ExecuteScriptAsync(@"(function(){
+                    document.documentElement.style.background='#21956c';
+                    var canvas=document.createElement('canvas'); canvas.id='GameCanvas';canvas.width=480;canvas.height=320;
+                    document.body.appendChild(canvas);
+                    var ctx=canvas.getContext('2d');
+                    window.__paintGame=function(){
+                        ctx.fillStyle='#21956c';ctx.fillRect(0,0,480,320);ctx.fillStyle='#fcbe31';ctx.fillRect(0,0,80,320);
+                    };
+                })();");
+                if (wasMinimized)
+                {
+                    if (await ReadContractCanvasAsync() != null) throw new Exception("Empty canvas accepted");
+                    await ExecuteScriptAsync(@"window.__savedGetCc=window.__MWA_CREATOR.getCc;
+                        window.__MWA_CREATOR.getCc=function(){return {Director:{EVENT_AFTER_DRAW:'after-draw'},director:{
+                            once:function(event,fn){if(event==='after-draw')setTimeout(function(){window.__paintGame();fn();},50);}
+                        }};};");
+                    checks++;
+                }
+                else await ExecuteScriptAsync("window.__paintGame();");
+                await Task.Delay(200);
                 await ExecuteScriptAsync("window.__MWA_CREATOR.contractCaptures.push({generation:'creator-smoke',id:42});window.chrome.webview.postMessage({type:'contractStone',generation:'creator-smoke',id:42,amount:1});");
                 for (int attempt = 0; attempt < 50 && !savedContractCaptures.Contains("creator-smoke:42"); attempt++) await Task.Delay(100);
                 if (!savedContractCaptures.Contains("creator-smoke:42") || await ExecuteScriptAsync("window.__MWA_CREATOR.contractCaptures.length===0") != "true")
                     throw new Exception("Creator capture was not persisted and acknowledged");
+                if (wasMinimized) await ExecuteScriptAsync("window.__MWA_CREATOR.getCc=window.__savedGetCc;");
+                string[] screenshots = Directory.GetFiles(captureDir, "*.png");
+                if (screenshots.Length != 1 || wasMinimized != IsMinimizedOrHostMinimized()) throw new Exception("Capture changed window state or was duplicated");
+                using (var image = new System.Drawing.Bitmap(screenshots[0]))
+                {
+                    if (wasMinimized && (image.Width != 480 || image.Height != 320 || image.GetPixel(10,10).R != 252))
+                        throw new Exception("Background canvas was not captured");
+                    var pixel = image.GetPixel(image.Width / 2, image.Height / 2);
+                    if (image.Width < 100 || image.Height < 100 || Math.Abs(pixel.R - 33) + Math.Abs(pixel.G - 149) + Math.Abs(pixel.B - 108) > 15)
+                        throw new Exception("Capture did not contain the game page " + image.Size + " " + pixel);
+                }
                 checks++;
                 await ExecuteScriptAsync("window.__AANDM=undefined;window.__MWA_APP={ready:function(){return true;},runCmd:function(op,p){if(op==='fail')throw new Error('fixture failure');if(op==='scalar')return true;if(op==='text')return '文本';return {op:op,args:p};}};");
                 if (await InvokeCreatorRawAsync("scalar", null) != "true") throw new Exception("Scalar transport failed");
@@ -80,6 +208,14 @@ namespace AandmAuto
                 try { await InitializeCreatorTaskAsync("start_daily", null); }
                 catch (InvalidOperationException ex) { rejected = ex.Message.Contains("fixture task refused"); }
                 if (!rejected || taskInitializing) throw new Exception("Command refusal did not terminate initialization");
+                checks++;
+                await ExecuteScriptAsync("window.__previousRun=__MWA_APP.runCmd;window.__nullStarts=0;__MWA_APP.runCmd=()=>{window.__nullStarts++;return null;};");
+                rejected = false;
+                try { await InitializeCreatorTaskAsync("start_daily", null); }
+                catch (InvalidOperationException ex) { rejected = ex.Message.Contains("启动回执缺失"); }
+                if (!rejected || taskInitializing || await ExecuteScriptAsync("window.__nullStarts") != "1")
+                    throw new Exception("Missing start reply triggered a replay");
+                await ExecuteScriptAsync("__MWA_APP.runCmd=window.__previousRun;");
                 checks++;
 #if TEST_PVP_EDITION
                 if (!BeginTestPvpWork("Creator smoke")) throw new Exception("PvP busy gate refused an idle task");
@@ -140,9 +276,11 @@ namespace AandmAuto
                         if(op==='start_mine_collect'&&p.followup!==true)throw new Error('followup schema');
                         if(op==='start_workshop'&&p.mode!=='produce')throw new Error('workshop mode schema');
                         if(op==='start_guild_boss'&&p.count!==3)throw new Error('guild count schema');
-                        if(op==='start_rune'&&(!p.manualTarget||p.continuous!==false))throw new Error('rune choice schema');
+                        if(op==='start_rune'&&(p.manualTarget!==false||p.continuous!==false))throw new Error('auto rune schema');
                         if(op==='start_daily_unfinished'&&(!Array.isArray(p.scope)||p.account!=='FIXTURE'||p.day!==1))throw new Error('daily retry schema');
-                        if(op==='start_daily'&&(typeof p.checkinOnly!=='boolean'||typeof p.refineOnly!=='boolean'))throw new Error('daily mode schema');
+                        if(op==='start_daily'&&p.shopMode){
+                            if(!['preview','buy'].includes(p.shopMode)||p.scope.length!==1||p.scope[0]!=='mystery_shop_enabled')throw new Error('shop scope');
+                        }else if(op==='start_daily'&&(typeof p.checkinOnly!=='boolean'||typeof p.refineOnly!=='boolean'))throw new Error('daily mode schema');
                         if(op==='pvp_battle_start'&&(p.fid!==1||p.user_id!=='fixture-friend'||!p.request_id||p.count!==2))throw new Error('battle schema');
                         if(op==='start_merc_wash'&&(p.wash!=='speed'||p.value!==5))throw new Error('merc wash schema');
                         if(op==='sign_in'&&(p.username!=='fixture-account'||p.password!=='fixture-password'))throw new Error('login schema');
@@ -161,6 +299,12 @@ namespace AandmAuto
                 // Run the real C# task entrypoints against cached-bundle response shapes.
                 await StartDailyAsync(false);
                 await CreatorSmokeExpectOpsAsync("start_daily", "daily_step"); checks++;
+                foreach (var mode in new[]{"preview","buy"}) {
+                    await StartDailyAsync(false, shopMode:mode);
+                    await CreatorSmokeExpectOpsAsync("start_daily", "daily_step");
+                    if (shopModeRunning!=null) throw new Exception("Shop task did not reset");
+                    checks++;
+                }
                 await StartDailyAsync(true);
                 await CreatorSmokeExpectOpsAsync("start_escort_followup", "escort_followup_step"); checks++;
                 await StartDailyAsync(false, json.Serialize(new { account = "FIXTURE", day = 1, scope = new[] { "mail" } }));
@@ -282,15 +426,15 @@ namespace AandmAuto
             return CanStartTask(message);
         }
 
-        private string CreatorCommandExpression(string op, object args)
+        private string CreatorCommandExpression(string op, object args, bool starting = false)
         {
             return "window.__MWA_APP && window.__MWA_APP.ready() ? window.__MWA_APP.runCmd("
-                + json.Serialize(op) + "," + json.Serialize(args ?? new object()) + ") : null";
+                + json.Serialize(op) + "," + json.Serialize(args ?? new object()) + ") : " + (starting ? "'notReady'" : "null");
         }
 
-        private async Task<string> InvokeCreatorRawAsync(string op, object args)
+        private async Task<string> InvokeCreatorRawAsync(string op, object args, bool starting = false)
         {
-            string raw = await ExecuteScriptAsync(CreatorCommandExpression(op, args));
+            string raw = await ExecuteScriptAsync(CreatorCommandExpression(op, args, starting));
             // runCmd reports command failures as values, rather than throwing across WebView2.
             // Shared task pumps expect exceptions here so they stop instead of polling forever.
             if (!string.IsNullOrEmpty(raw) && raw.StartsWith("{", StringComparison.Ordinal))
@@ -377,10 +521,13 @@ namespace AandmAuto
                 for (int attempt = 0; attempt < 90; attempt++)
                 {
                     if (generation != taskGeneration) return false;
-                    string result = await InvokeCreatorRawAsync(op, args);
+                    string result = await InvokeCreatorRawAsync(op, args, true);
                     if (generation != taskGeneration) return false;
                     if (result == "true") return true;
-                    if (result != "null") throw new InvalidOperationException("Creator 任务未接受：" + op);
+                    // Only an explicit readiness sentinel proves that runCmd was not called.
+                    if (string.IsNullOrEmpty(result) || result == "null")
+                        throw new InvalidOperationException("启动回执缺失，为避免重复执行已停止本轮：" + op);
+                    if (result != "\"notReady\"") throw new InvalidOperationException("Creator 任务未接受：" + op);
                     ReportTaskMessage("等待游戏客户端加载…", true);
                     await Task.Delay(1000);
                 }

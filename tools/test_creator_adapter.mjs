@@ -95,7 +95,8 @@ const BODY = {
   use_mining_tool: ['resource_id', 'num'], refresh_mining_area: ['golem_lv'],
   take_daily_prayer: ['index'], take_daily_alchemy: ['index'], open_mail: ['id'], take_vip_reward: ['vip_type'],
   add_mining_project: ['id'], challenge_arena_rival: ['rival_pos'], solve_cave_event: ['cave_type', 'cave_lv'], challenge_cave_boss: [], unlock_cave_boss: [],
-  mine_receive_reward: ['mine_index'], mine_start: ['mine_index', 'mine_level'], guild_boss_challenge: ['boss_id'],
+  mine_receive_reward: ['mine_index'], mine_start: ['mine_index', 'mine_level'], guild_boss_challenge: ['boss_id'], guild_boss_reward: ['boss_id'], guild_boss_buy_ticket: ['count'],
+  merchant_reset: ['merchant_type'], challenge_cave_boss: [], unlock_cave_boss: [],
   expedition_fight: ['enemy_id'], query_campaign_level: ['campaign_id'], battle_campaign: ['level_id'], buy_campaign_overtime: [],
   get_liveness_reward: ['liveness_id'], get_activity_reward: ['index'],
   take_fund_profit: ['key', 'step', 'exchange_id'], take_carnival_reward: ['key', 'step', 'exchange_id'],
@@ -229,7 +230,7 @@ test('default native rules are reproducible repository fixtures', () => {
   assert.equal(source.metadata.modules.length, 17);
 });
 test('bridge identity, ready and exact C# snapshot DTO', () => {
-  const r = runtime(), a = r.api; assert.equal(a.version, '1.1.6'); assert.equal(a.backend, 'creator-3.8.8'); assert.equal(a.ready(), true);
+  const r = runtime(), a = r.api; assert.equal(a.version, '1.1.10'); assert.equal(a.backend, 'creator-3.8.8'); assert.equal(a.ready(), true);
   const s = a.snapshot(); for (const key of ['ready', 'backend', 'enabled', 'status', 'detail', 'stats', 'mining', 'mine', 'miningStats', 'miningWait', 'miningRoute', 'dailyReview', 'guildBossDone', 'encounterClearDays', 'spendTotal', 'auditSeq', 'logs', 'logSeq', 'logEpoch', 'allLogs', 'cfg', 'appCfg']) assert.ok(key in s, 'missing DTO ' + key);
   eq(Object.keys(s.stats).sort(), ['boss', 'chest', 'dig', 'golem', 'lose', 'mine', 'win']); assert.doesNotThrow(() => JSON.stringify(s));
   r.mount(false); assert.equal(a.ready(), false); assert.equal(a.start().ok, false);
@@ -432,9 +433,9 @@ test('Official resource table names mining stats without resource_info', () => {
   const r = runtime(); r.tables.set('resource', [{ ID: 7, name: 'copper' }]); r.C.miningRuntime.resources = { 7: 3 };
   eq(r.C.miningStats().list, [{ id: 7, num: 3, name: 'copper' }]);
 });
-test('Official Creator module set excludes PvP tools and keeps version 1.1.6', () => {
+test('Official Creator module set excludes PvP tools and keeps version 1.1.10', () => {
   const r = runtime();
-  assert.equal(r.api.version, '1.1.6'); assert.equal('pvp_deploy_start' in r.C.ops, false); assert.equal(typeof r.C.ops.daily_step, 'function');
+  assert.equal(r.api.version, '1.1.10'); assert.equal('pvp_deploy_start' in r.C.ops, false); assert.equal(typeof r.C.ops.daily_step, 'function');
 });
 
 export function dailyFixture(extra = {}) {
@@ -620,7 +621,7 @@ test('escort claims an ended trip and starts only a free existing-car trip', asy
   assert.ok(!r.packets.some(x => /buy_escort|refresh_rob/.test(x.command)));
 });
 test('mystery shop refuses spending before a matched budget reservation ACK', async () => {
-  const r = dailyFixture(); r.C.cfg.dailyMysteryShop = true; r.C.cfg.mysteryBuyBudget = 100;
+  const r = dailyFixture(); r.C.cfg.dailyMysteryShop = true;
   r.api.setMysteryProducts(['2:7']);
   r.set('query_merchant', { reset_time: r.session.now() + 1000, order_list: [{ order_id: 7, merchant_type: 2, is_done: false, need_type1: 2, need_num1: 50, reward_info: [{ reward_type: 2, param1: 7, param2: 1 }] }] });
   r.on('merchant_exchange', body => ({ result: 'success', ...body }));
@@ -648,7 +649,7 @@ test('Creator special reply routes unwrap campaign and carnival envelopes', asyn
 });
 test('all documented bridge command names are actually registered', () => {
   const r = runtime({ files: ['creator/00_core.js', 'creator/01_mining.js', 'creator/02_daily_tasks.js', 'creator/03_growth_tasks.js', 'creator/04_pvp_tools.js', 'creator/05_bridge.js'] });
-  const names = ('login_state sign_in enter_server harvest_account research_branches set_guild_boss_done_days set_encounter_clear_days spend_reset_day spend_reset_session audit_tail compat_report mystery_budget_ack ack_contract_capture start_daily start_daily_unfinished start_daily_encounter_resume daily_step daily_report start_escort_followup escort_followup_step start_mine_collect mine_step start_arena arena_step start_void void_step start_workshop workshop_step start_guild_boss guild_boss_step start_void_exchange void_exchange_step start_rune rune_step choose_rune_target start_destiny destiny_step start_orepacks orepacks_step start_mining_boss mining_boss_step start_push push_step pvp_deploy_start pvp_deploy_status pvp_deploy_cleanup pvp_runes_start pvp_runes_status pvp_runes_cleanup pvp_friends pvp_battle_start pvp_battle_status pvp_battle_stop pvp_talents_start pvp_talents_status pvp_talents_cleanup start_merc_gear start_merc_grow start_merc_contract start_merc_wash merc_step pvp_snapshot').split(' ');
+  const names = ('login_state sign_in enter_server harvest_account research_branches set_guild_boss_done_days set_encounter_clear_days spend_reset_day spend_reset_session audit_tail compat_report mystery_budget_ack ack_contract_capture start_daily start_daily_unfinished start_daily_encounter_resume daily_step daily_report start_escort_followup escort_followup_step start_mine_collect mine_step start_arena arena_step start_void void_step start_workshop workshop_step start_guild_boss guild_boss_step start_void_exchange void_exchange_step start_rune rune_step start_destiny destiny_step start_orepacks orepacks_step start_mining_boss mining_boss_step start_push push_step pvp_deploy_start pvp_deploy_status pvp_deploy_cleanup pvp_runes_start pvp_runes_status pvp_runes_cleanup pvp_friends pvp_battle_start pvp_battle_status pvp_battle_stop pvp_talents_start pvp_talents_status pvp_talents_cleanup start_merc_gear start_merc_grow start_merc_contract start_merc_wash merc_step pvp_snapshot').split(' ');
   for (const op of names) assert.equal(typeof r.C.ops[op], 'function', op);
 });
 
@@ -2497,5 +2498,213 @@ test('cachedPlan retains route across non-priority fog reveals and hands off dir
   await r2.clock.advance(40);
   r2.C.tickOnce(); await flush(); await r2.until(() => !r2.C.miningRuntime.pending);
   assert.equal(r2.C.miningRuntime.cachedPlan, null, 'revealing another golem must invalidate cachedPlan');
+});
+
+test('sub-second non-ore and <=0.2s ore clear local animation padding on expired server dig_endtime while >=1s and NaN stay intact', async () => {
+  async function runCase(kind, row, hasPendingOre) {
+    const r = runtime();
+    const tiles = new Map([['0:0', { x: 0, y: 0, kind: 1 }], ['1:0', { x: 1, y: 0, kind }]]);
+    const blocks = new Map([[1, { ID: 1, collect_type: 0, destroy_level: 0, need_time1: 0 }]]);
+    if (row) blocks.set(kind, row);
+    const snapshot = { cur_position: { x: 0, y: 0 }, cur_block_type: 1, pickaxe_id: 1, dig_count: 30, dig_max_count: 50, golem_num: 0, golem_lv: 1, dig_depth: 1, dig_endtime: 0, refresh_time: 1, has_pending_ore: false };
+    const world = {
+      generation: 1, revision: 1, animationUntil: 0, snapshot, blocks,
+      block: k => blocks.get(k) || { ID: k, collect_type: 0, destroy_level: 1 },
+      pick: () => ({ ID: 1, efficiency: 1, destroy_level: 10 }),
+      duration: k => (blocks.get(k) || {}).need_time1 || 0.2,
+      stream: { revision: 1, tiles, events: [], get: (x, y) => (tiles.get(x + ':' + y) || {}).kind, loaded: () => true },
+      consume() {}, pendingOre: () => snapshot.has_pending_ore, recovery: () => ({ count: snapshot.dig_count }),
+      dig(p) {
+        return { id: 'world.dig.' + kind, name: 'dig_block', body: { position: p, open_random_event: true }, validate() {
+          snapshot.cur_position = p; snapshot.dig_count--;
+          snapshot.cur_block_type = hasPendingOre ? kind : 1;
+          snapshot.has_pending_ore = hasPendingOre;
+          const wait = Number.isFinite(row && row.need_time1) ? row.need_time1 + 0.05 : 0.25;
+          world.animationUntil = r.session.now() + wait;
+          snapshot.dig_endtime = hasPendingOre ? world.animationUntil : 0;
+          if (!hasPendingOre) tiles.set('1:0', { x: 1, y: 0, kind: 1 });
+        } };
+      },
+      collect() {
+        return { id: 'world.collect', name: 'collect_mine', body: snapshot.cur_position, validate() { snapshot.has_pending_ore = false; snapshot.dig_endtime = 0; world.animationUntil = 0; tiles.set('1:0', { x: 1, y: 0, kind: 1 }); } };
+      }
+    };
+    r.miningView.world = world;
+    r.tables.set('mining_pickaxe', [{ ID: 1, efficiency: 1, destroy_level: 10 }]);
+    r.tables.set('mining_dig_info', Array.from(blocks.values()));
+    r.set('query_mining_info', snapshot);
+    r.on('dig_block', body => ({ result: 'success', cur_position: body.position, dig_count: snapshot.dig_count - 1, dig_endtime: 1 }));
+    r.on('collect_mine', { result: 'success' });
+    r.C.cfg.enabled = true; r.C.cfg.autoMine = true; r.C.cfg.autoUseMiningBag = false; r.C.cfg.autoUseEarthHeart = false;
+    r.C.tickOnce(); await flush(); await r.clock.advance(40);
+    r.C.tickOnce(); await flush(); await r.until(() => r.calls('dig_block').length === 1 && !r.C.miningRuntime.pending);
+    return { r, world, snapshot };
+  }
+  const fastRock = await runCase(5, { ID: 5, collect_type: 0, destroy_level: 1, need_time1: 0.35 }, false);
+  assert.equal(fastRock.world.animationUntil, 0, '0.35s non-ore should clear local animationUntil when server dig_endtime expired');
+  const slowRock = await runCase(6, { ID: 6, collect_type: 0, destroy_level: 1, need_time1: 1 }, false);
+  assert.ok(slowRock.world.animationUntil > slowRock.r.session.now(), '>=1s non-ore must keep animationUntil');
+  const nanRock = await runCase(7, { ID: 7, collect_type: 0, destroy_level: 1 }, false);
+  assert.ok(nanRock.world.animationUntil > nanRock.r.session.now(), 'missing/NaN need_time must not clear animationUntil');
+  const smallOre = await runCase(8, { ID: 8, collect_type: 1, destroy_level: 1, need_time1: 0.2, output_resource_id: 7 }, true);
+  assert.equal(smallOre.world.animationUntil, 0, '0.2s ore should drop local padding when server dig_endtime expired');
+  assert.equal(smallOre.snapshot.dig_endtime, 0);
+  smallOre.r.C.tickOnce(); await flush(); await smallOre.r.until(() => smallOre.r.calls('collect_mine').length === 1 && !smallOre.r.C.miningRuntime.pending);
+});
+
+test('fast mining continuation uses kickMiningTick without full UI scans and falls back on errors', async () => {
+  const r = miningFixture({ info: { block_list: [{ x: 0, y: 0, kind: 1 }, { x: 1, y: 0, kind: 2 }, { x: 2, y: 0, kind: 2 }] } });
+  let fastKicks = 0, slowKicks = [], uiScans = 0;
+  r.C.kickMiningTick = () => { fastKicks++; };
+  r.C.kickTick = d => { slowKicks.push(d); };
+  const origDismiss = r.C.dismissBlockingPopups, origRecover = r.C.recoverUiInteraction;
+  r.C.dismissBlockingPopups = () => { uiScans++; return origDismiss(); };
+  r.C.recoverUiInteraction = () => { uiScans++; return origRecover(); };
+  r.C.cfg.enabled = true;
+  // Query tick -> completes cleanly with waitDelay=0 -> uses kickMiningTick.
+  r.C.miningTickOnly(); await flush(); await r.until(() => !r.C.miningRuntime.pending);
+  assert.equal(uiScans, 0, 'miningTickOnly must bypass full UI popup/recovery scans');
+  assert.equal(fastKicks, 1, 'successful zero-delay mining op must schedule kickMiningTick');
+  assert.deepEqual(slowKicks, []);
+  // Error tick -> must fall back to kickTick(backoff) and never kickMiningTick.
+  r.on('dig_block', () => ({ result: 'time_limit' }));
+  r.C.miningTickOnly(); await flush(); await r.until(() => !r.C.miningRuntime.pending);
+  assert.equal(fastKicks, 1, 'errored op must not trigger kickMiningTick');
+  assert.equal(slowKicks.length, 1, 'errored op must fall back to kickTick');
+  assert.ok(slowKicks[0] >= 100);
+});
+
+test('low-load mining interval (800ms) keeps animation padding and skips fast kickMiningTick', async () => {
+  const miningSrc = fs.readFileSync(path.join(ROOT, 'src/creator/01_mining.js'), 'utf8')
+    .replace('var MINING_ACTION_INTERVAL_MS = 30;', 'var MINING_ACTION_INTERVAL_MS = 800;');
+  const r = runtime({ overrides: { 'creator/01_mining.js': miningSrc } });
+  const tiles = new Map([['0:0', { x: 0, y: 0, kind: 1 }], ['1:0', { x: 1, y: 0, kind: 8 }]]);
+  const blocks = new Map([
+    [1, { ID: 1, collect_type: 0, destroy_level: 0, need_time1: 0 }],
+    [8, { ID: 8, collect_type: 1, destroy_level: 1, need_time1: 0.2, output_resource_id: 7 }]
+  ]);
+  const snapshot = { cur_position: { x: 0, y: 0 }, cur_block_type: 1, pickaxe_id: 1, dig_count: 30, dig_max_count: 50, golem_num: 0, golem_lv: 1, dig_depth: 1, dig_endtime: 0, refresh_time: 1, has_pending_ore: false };
+  const world = {
+    generation: 1, revision: 1, animationUntil: 0, snapshot, blocks,
+    block: k => blocks.get(k), pick: () => ({ ID: 1, efficiency: 1, destroy_level: 10 }), duration: () => 0.2,
+    stream: { revision: 1, tiles, events: [], get: (x, y) => (tiles.get(x + ':' + y) || {}).kind, loaded: () => true },
+    consume() {}, pendingOre: () => snapshot.has_pending_ore, recovery: () => ({ count: snapshot.dig_count }),
+    dig(p) {
+      return { id: 'world.dig.ll', name: 'dig_block', body: { position: p, open_random_event: true }, validate() {
+        snapshot.cur_position = p; snapshot.dig_count--; snapshot.cur_block_type = 8; snapshot.has_pending_ore = true;
+        world.animationUntil = r.session.now() + 0.25; snapshot.dig_endtime = world.animationUntil;
+      } };
+    }
+  };
+  r.miningView.world = world;
+  r.tables.set('mining_pickaxe', [{ ID: 1, efficiency: 1, destroy_level: 10 }]);
+  r.tables.set('mining_dig_info', Array.from(blocks.values()));
+  r.set('query_mining_info', snapshot);
+  r.on('dig_block', body => ({ result: 'success', cur_position: body.position, dig_count: snapshot.dig_count - 1, dig_endtime: 1 }));
+  let fastKicks = 0, slowKicks = [];
+  r.C.kickMiningTick = () => { fastKicks++; };
+  r.C.kickTick = d => { slowKicks.push(d); };
+  r.C.cfg.enabled = true; r.C.cfg.autoMine = true; r.C.cfg.autoUseMiningBag = false; r.C.cfg.autoUseEarthHeart = false;
+  r.C.tickOnce(); await flush(); await r.clock.advance(900);
+  r.C.tickOnce(); await flush(); await r.until(() => r.calls('dig_block').length === 1 && !r.C.miningRuntime.pending);
+  assert.ok(world.animationUntil > r.session.now(), 'low-load must retain animationUntil');
+  assert.ok(snapshot.dig_endtime > r.session.now(), 'low-load must retain ore dig_endtime');
+  assert.equal(fastKicks, 0, 'low-load must never call kickMiningTick');
+  assert.ok(slowKicks.some(d => d >= 700), 'low-load must keep 800ms spacing');
+});
+
+test('bridge kickMiningTick invokes miningTickOnly asynchronously and stops after disposeBridge', async () => {
+  const r = runtime();
+  // Re-evaluate 05_bridge.js to restore an active bridge instance (with real setTimeout fallback if MessageChannel absent).
+  vm.runInContext(fs.readFileSync(path.join(ROOT, 'src/creator/05_bridge.js'), 'utf8'), r.context, { filename: '05_bridge.js' });
+  let fastTicks = 0;
+  r.C.cfg.enabled = true;
+  r.C.miningTickOnly = () => { fastTicks++; };
+  r.C.kickMiningTick();
+  assert.equal(fastTicks, 0, 'kickMiningTick must be asynchronous');
+  await r.clock.advance(10);
+  assert.equal(fastTicks, 1, 'kickMiningTick must invoke miningTickOnly once');
+  r.C.kickMiningTick();
+  r.C.disposeBridge();
+  await r.clock.advance(10);
+  assert.equal(fastTicks, 1, 'disposed bridge must drop queued kickMiningTick');
+});
+
+test('guildBossDone and encounterClearDays stay plain JSON maps across snapshot and step replies', async () => {
+  const r = dailyFixture();
+  assert.equal(Array.isArray(r.C.guildBossDone), false);
+  assert.equal(Array.isArray(r.C.encounterClearDays), false);
+  r.api.runCmd('set_guild_boss_done_days', { days: [] });
+  r.api.runCmd('set_encounter_clear_days', { days: [] });
+  assert.equal(Array.isArray(r.C.guildBossDone), false);
+  assert.equal(Array.isArray(r.C.encounterClearDays), false);
+  r.set('query_mining_info', { event_count: 0, random_event_list: [] });
+  const enc = await task(r, 'daily', { scope: ['11'] });
+  const roleKey = `${r.session.serverId}:${r.player.ownId}`;
+  assert.equal(typeof enc.encounterClearDays[roleKey], 'number');
+  const snap = JSON.parse(JSON.stringify(r.api.snapshot()));
+  assert.equal(snap.encounterClearDays[roleKey], enc.encounterClearDays[roleKey]);
+});
+
+test('stop and cancelTask arm popupAutoCloseUntil when non-autoMine mining targets are active', () => {
+  const r = runtime();
+  r.C.cfg.enabled = true; r.C.cfg.autoMine = false; r.C.cfg.autoGolem = true;
+  r.C.popupAutoCloseUntil = 0;
+  r.api.stop();
+  assert.ok(r.C.popupAutoCloseUntil > r.clock.time, 'stop() must extend popup auto-close for autoGolem-only mode');
+  r.C.cfg.enabled = true; r.C.cfg.autoGolem = false; r.C.cfg.autoChest = true; r.C.cfg.autoChest40 = true;
+  r.C.popupAutoCloseUntil = 0;
+  r.api.cancelTask();
+  assert.ok(r.C.popupAutoCloseUntil > r.clock.time, 'cancelTask() must extend popup auto-close for autoChest-only mode');
+});
+
+test('setOptions accepts maxDigTime and clamps daily/mining numeric bounds', () => {
+  const r = simple();
+  assert.equal(r.api.setOption('maxDigTime', 15), true);
+  assert.equal(r.api.getConfig().maxDigTime, 15);
+  r.api.setOptions({ maxDigTime: 0, dailyAlchemyTier: 9, dailyTrollLevel: 99, dailyUndergroundLevel: -3, horizontalBandMinY: -5, horizontalBandMaxY: 99999, workshopDepth: 0, workshopMinutes: 9999 });
+  const c = r.api.getConfig();
+  assert.equal(c.maxDigTime, 1);
+  assert.equal(c.dailyAlchemyTier, 1, 'invalid input must never enable paid wishes');
+  assert.equal(c.dailyTrollLevel, 12);
+  assert.equal(c.dailyUndergroundLevel, 0);
+  assert.equal(c.horizontalBandMinY, 0);
+  assert.equal(c.horizontalBandMaxY, 9999);
+  assert.equal(c.workshopDepth, 1);
+  assert.equal(c.workshopMinutes, 1440);
+});
+
+test('dailyMysteryShop emits its own retry key and retries independently via start_daily_unfinished', async () => {
+  const r = dailyFixture({ resources: { blood_diamond: 500 } });
+  r.C.cfg.dailyMarketExchange = false;
+  r.C.cfg.dailyMysteryShop = true;
+  r.api.setMysteryProducts(['2:58']);
+  let queries = 0;
+  r.on('query_merchant', () => {
+    queries++;
+    if (queries === 1) return { reset_time: 100, buy_refresh_times: 0, ext_soul_chip_flag: true, order_list: [{ order_id: 9, merchant_type: 2, is_done: false, need_type1: 2, need_num1: 50, need_type2: 0, need_num2: 0, reward_info: [{ reward_type: 2, param1: 58, param2: 1 }] }] };
+    // Second read changes reset_time to trigger quote-change note -> retry=true.
+    return { reset_time: 200, buy_refresh_times: 0, ext_soul_chip_flag: true, order_list: [] };
+  });
+  async function runDailyWithAck(cmd, payload) {
+    assert.equal(r.api.runCmd(cmd, payload), true);
+    for (let i = 0; i < 80; i++) {
+      await flush();
+      const s = r.api.runCmd('daily_step', {});
+      if (s.mysteryBudget && !s.mysteryBudget.acknowledged) {
+        r.context.__MWA_MYSTERY_ACK(s.mysteryBudget.generation, s.mysteryBudget.token, s.mysteryBudget.operation, 'ok', 200);
+      }
+      if (s.done) return s;
+      await r.clock.advance(150);
+    }
+    throw new Error('daily did not settle');
+  }
+  const first = await runDailyWithAck('start_daily', { scope: ['mystery_shop_enabled'] });
+  const row = first.dailyReport.rows.find(x => x.key === 'mystery_shop_enabled');
+  assert.ok(row && row.retry === true, 'mystery shop note must record retryable mystery_shop_enabled row');
+  const beforeCalls = r.calls('query_merchant').length;
+  const retryOut = await runDailyWithAck('start_daily_unfinished', { account: first.dailyReport.account, day: first.dailyReport.day, scope: ['mystery_shop_enabled'] });
+  assert.ok(retryOut.done);
+  assert.ok(r.calls('query_merchant').length > beforeCalls, 'retrying mystery_shop_enabled must re-run mystery shop');
 });
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) await runTests(tests, 'Creator adapter');

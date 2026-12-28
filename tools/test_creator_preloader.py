@@ -190,6 +190,7 @@ def run_profile(data_dir, port, profile):
         env.pop(k, None)
     si = subprocess.STARTUPINFO()
     si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    si.wShowWindow = 7  # SW_SHOWMINNOACTIVE
     subprocess.run([str(EXE), '--profile', profile], env=env, startupinfo=si, check=True, timeout=45)
     pdir = data_dir if profile == 'main' else data_dir / 'Profiles' / profile
     return json.loads((pdir / 'asset-cache-fixture.json').read_text('utf-8-sig'))

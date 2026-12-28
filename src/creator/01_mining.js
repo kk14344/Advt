@@ -134,14 +134,15 @@
   function launch(state, action, after) {
     if (M.pending) return false;
     M.pending = true; M.state = state; M.started = Date.now(); var owner = C.getSession(), who = character(), before = balances();
-    var token = M.operation = { owner: owner, character: who };
+    var token = M.operation = { owner: owner, character: who }, hadError = false;
     Promise.resolve().then(function () { if (!C.cfg.enabled || !validToken(token)) return; return action(); }).then(function (reply) {
       if (!validToken(token)) return;
       observeResources(before); if (after) after(reply);
-      var nextAction = MINING_ACTION_INTERVAL_MS > 30 ? Date.now() + MINING_ACTION_INTERVAL_MS : M.started + MINING_ACTION_INTERVAL_MS;
+      var nextAction = MINING_ACTION_INTERVAL_MS > 30 ? Date.now() + MINING_ACTION_INTERVAL_MS : 0;
       M.next = Math.max(M.next || 0, nextAction);
     }).catch(function (e) {
       if (!validToken(token)) return;
+      hadError = true;
       C.lastError = String(e && e.message || e);
       M.search = null; M.cachedPlan = null;
       if (!M.respectAnimationUntil && (C.lastError.indexOf('time_limit') >= 0 || C.lastError.indexOf('正在挖掘中') >= 0)) {
@@ -161,7 +162,14 @@
     }).finally(function () {
       if (M.operation === token) {
         M.operation = null; M.pending = false; M.state = 'idle';
-        if (!M.pending && C.cfg.enabled && typeof C.kickTick === 'function') C.kickTick(Math.max(0, (M.next || 0) - Date.now()));
+        if (!M.pending && C.cfg.enabled) {
+          var waitDelay = Math.max(0, (M.next || 0) - Date.now());
+          if (!hadError && MINING_ACTION_INTERVAL_MS <= 30 && waitDelay === 0 && typeof C.kickMiningTick === 'function') {
+            C.kickMiningTick();
+          } else if (typeof C.kickTick === 'function') {
+            C.kickTick(waitDelay);
+          }
+        }
       }
     });
     return true;
@@ -763,8 +771,13 @@
       var serverExpired = r && r.dig_endtime !== undefined && r.dig_endtime !== null && Number.isFinite(Number(r.dig_endtime)) && Number(r.dig_endtime) <= seconds();
       if (MINING_ACTION_INTERVAL_MS <= 30 && !M.respectAnimationUntil && serverExpired) {
         if (!M.snapshot.has_pending_ore) {
-          if (!(rawT > 0.2)) M.world.animationUntil = 0;
-        } else if (rawT === 0) {
+          // Non-ore blocks carry no pending timer when server dig_endtime expired
+          // (e.g. sentinel 1). Clearing client-only 0.3-0.5s animation padding removes
+          // idle waits; any server time_limit flips respectAnimationUntil automatically.
+          if (Number.isFinite(rawT) && rawT < 1) M.world.animationUntil = 0;
+        } else if (Number.isFinite(rawT) && rawT <= 0.2) {
+          // Sub-second / instant ores (<= 0.2s) drop the local +50ms/200ms padding
+          // while >= 1s timed ores keep their full countdown intact.
           M.world.animationUntil = 0;
           M.snapshot.dig_endtime = 0;
         }
@@ -1207,5 +1220,9 @@
   C.statusInfo = function () { return { status: C.cfg.enabled ? C.isInWorld() ? M.status : '等待登录/连接恢复' : '已暂停', detail: M.detail, miningWait: M.wait, miningRoute: M.route, spendTotal: C.spendTotal() }; };
   // Shared task slices can use these validated native rule plans without owning this file.
   C.miningActions = { query: query, useTool: useTool, refresh: async function (level) { discover(); var r; if (M.world) r = await execute(M.world.reset(level)); else { var row = table('mining_refresh_info').find(function (r) { return Number(r.golem_lv) === level; }), s = M.snapshot; if (!row || !s || s.dig_endtime > seconds() || s.refresh_time > seconds() || s.golem_lv < Number(row.reset_lv) || tntStock() < Number(row.tnt) || C.resource('ultimate_tool') < Number(row.ultimate_tool)) throw new Error('矿区重置条件不足'); r = success(await mutate('refresh_mining_area', { golem_lv: level }), 'refresh_mining_area'); } M.tiles.clear(); if (M.stream) M.stream.reset(); await query(); return r; }, cave: cave };
+  C.miningTickOnly = function () {
+    if (!C.ensureReady()) return;
+    try { tick(); } catch (e) { C.lastError = String(e); C.log(C.lastError); }
+  };
   C.tickHandlers.push(tick);
 })();

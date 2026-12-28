@@ -115,12 +115,52 @@ namespace AandmAuto
                     if((await ExecuteScriptAsync("Boolean(window.__MWA_APP_VERSION)"))=="true")break;
                     await Task.Delay(100);
                 }
-                await ExecuteScriptAsync(@"
+                if(Environment.GetEnvironmentVariable("AANDM_WISH_SMOKE")=="1"){
+                    // Exercise the embedded runner, persisted options and daily_step against a local session.
+                    await ExecuteScriptAsync(@"
+                      window.account='0';window.canFinish=false;window.calls=0;
+                      (function(){
+                        const C=window.__MWA_CREATOR, orig=C.ops.start_daily;
+                        const now=()=>Math.floor(Date.now()/1000), state={
+                          check_in_mark:0,check_in_count:10,daily_clear_time:now(),
+                          prayer_info:{level:78,mark:0,param:1},alchemy_info:{level:101,mark:0,param:1},
+                          daily_data:[0,30,60].map(cost=>({prayer_pay:cost,alchemy_pay:cost}))
+                        };
+                        const resources=new Map([['blood_diamond',1000]]);
+                        const player={ownId:'TEST',module:k=>k==='query_daily_ret'?state:null,resources,resource:k=>resources.get(k),now};
+                        const session={state:{phase:'ready'},gateway:{isConnected:true},player,serverId:1,now,
+                          gameplay:async function(op,p){
+                            if(op==='query_daily')return JSON.parse(JSON.stringify(state));
+                            if(op==='query_resource_list')return {};
+                            if(op==='take_check_in_reward'){
+                              while(!window.canFinish)await new Promise(resolve=>setTimeout(resolve,50));
+                              const h=((now()+28800)%86400)/3600;
+                              return {result:'success',mark:state.check_in_mark=h<12?1:h<18?2:4,check_in_count:++state.check_in_count};
+                            }
+                            if(op==='take_daily_prayer'||op==='take_daily_alchemy'){
+                              const k=op==='take_daily_prayer'?'prayer_info':'alchemy_info';
+                              if(state[k].mark!==0)throw Error('attempted duplicate wish');
+                              const i=p.index,cost=[0,30,60][i-1];
+                              resources.set('blood_diamond',resources.get('blood_diamond')-cost);
+                              state[k]={mark:i,level:state[k].level+(i===3?2:1),param:1};
+                              return {result:'success',[k]:state[k]};
+                            }
+                            throw Error('unexpected fixture command '+op);
+                          }};
+                        C.getApp=()=>({session});
+                        C.ops.harvest_account=()=>window.account;
+                        C.ops.start_daily=p=>{
+                          if(!p.scheduledCheckin||p.checkinOnly!==false||p.refineOnly||!p.unattended||p.manualTarget!==false)throw Error('wrong schedule mode');
+                          window.calls++;
+                          return orig(p);
+                        };
+                      })();");
+                }else await ExecuteScriptAsync(@"
                   window.account='0';window.canFinish=false;window.calls=0;
                   window.__MWA_APP={ready:function(){return true;},cancelTask:function(){},runCmd:function(op,p){
                     if(op==='harvest_account')return window.account;
                     if(op==='login_state')return {ready:Boolean(window.account&&window.account!=='0'),scene:'main',user_login:Boolean(window.account&&window.account!=='0'),phase:window.account&&window.account!=='0'?'ready':'login'};
-                    if(op==='start_daily'&&p&&p.checkinOnly&&!p.refineOnly){calls++;return true;}
+                    if(op==='start_daily'&&p&&p.scheduledCheckin&&p.checkinOnly===false&&!p.refineOnly&&p.unattended&&p.manualTarget===false){calls++;return true;}
                     if(op==='daily_step')return {
                       done:window.canFinish,wait:!window.canFinish,message:'定时签到验收',
                       dailyReport:{account:'TEST',day:1,rows:[{key:'1',name:'签到',status:'已处理'}]}
@@ -142,7 +182,7 @@ namespace AandmAuto
                 checks["startsDailyOnce"]=IsTaskRunning(AssistantTaskKind.Daily)&&(await ExecuteScriptAsync("window.calls"))=="1";
                 checks["staysMinimizedUntilComplete"]=WindowState==FormWindowState.Minimized&&GetForegroundWindow()!=Handle;
                 await ExecuteScriptAsync("window.canFinish=true");
-                await Task.Delay(3000);
+                await Task.Delay(Environment.GetEnvironmentVariable("AANDM_WISH_SMOKE")=="1"?12000:3000);
                 if(!IsDisposed){error="签到完成后窗口仍打开";Close();}
             }catch(Exception ex){if(!IsDisposed){error=ex.ToString();Close();}}
         }
@@ -193,9 +233,8 @@ namespace AandmAuto
                 checks["reschedulesBoth"]=saved.Harvest.Count==2&&saved.Harvest.TrueForAll(r=>r.DueUtc>DateTime.UtcNow.AddMinutes(20));
                 checks["registered"]=harvestRegistrationRetryUtc==DateTime.MaxValue&&File.Exists(Path.Combine(DataRoot(),"windows-harvest-task.xml"));
                 checks["trayShowsNextRuns"]=trayIcon.Text.Contains("矿山")&&trayIcon.Text.Contains("矿车");
-                await HandleRuneChoiceAsync(json.Deserialize<Dictionary<string,object>>(
-                    "{\"runeTargets\":[{\"id\":\"1\",\"name\":\"测试符文\",\"slot\":1,\"level\":1,\"max\":5}]}"),taskGeneration);
-                checks["minimizedRuneChoiceStaysPending"]=runePrompt==null&&WindowState==FormWindowState.Minimized;
+                checks["automaticRuneRunner"]=(await ExecuteScriptAsync(
+                    "Boolean(window.__MWA_CREATOR?.ops && typeof __MWA_CREATOR.ops.start_rune==='function' && typeof __MWA_CREATOR.ops.choose_rune_target==='undefined')"))=="true";
                 RecordDailyReview(json.DeserializeObject(
                     "{\"account\":\"TEST\",\"day\":1,\"rows\":[{\"key\":\"9\",\"name\":\"巨魔巢穴\",\"status\":\"待补办\",\"retry\":true}]}"),false);
                 review=null;
@@ -248,7 +287,7 @@ namespace AandmAuto
                   window.__MWA_APP={ready:function(){return true;},cancelTask:function(){},runCmd:function(op,p){
                     if(op==='harvest_account')return 'TEST';
                     if(op==='login_state')return {ready:true,scene:'main',user_login:true,phase:'ready'};
-                    if(op==='start_daily'&&p&&!p.refineOnly&&!p.checkinOnly){calls++;return true;}
+                    if(op==='start_daily'&&p&&!p.refineOnly&&p.checkinOnly===false&&p.unattended&&p.manualTarget===false&&p.scheduledCheckin==="+(scheduleBook.AutoCheckin?"true":"false")+@"){calls++;return true;}
                     if(op==='daily_step')return {
                       done:window.canFinish,wait:!window.canFinish,message:'定时日常自动关闭验收',
                       dailyReport:{account:'TEST',day:1,rows:[{key:'1',name:'日常',status:'已处理'}]}

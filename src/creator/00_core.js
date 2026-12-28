@@ -1,7 +1,7 @@
 (function () {
   'use strict';
   var C = window.__MWA_CREATOR = window.__MWA_CREATOR || {};
-  C.VERSION = '1.1.6';
+  C.VERSION = '1.1.10';
   C.ops = C.ops || {};
   C.tickHandlers = C.tickHandlers || [];
   C.logs = C.logs || []; C.logSeq = C.logSeq || 0; C.logEpoch = C.logEpoch || (Date.now() % 2147483646 + 1);
@@ -26,6 +26,7 @@
     useTntOnLong: false,
     autoMiningTnt: true,
     miningTntMinSaving: 2,
+    maxDigTime: 8,
     allowLongOre: false,
     autoSkipBattle: true,
     battleReplaySpeed: 100,
@@ -57,14 +58,14 @@
     earthUseAll: false,
     dailyRefine: true,
     refineReserve: 1000,
+    dailyPrayerTier: 1,
     dailyAlchemyTier: 1,
     dailyTrollLevel: 0,
     dailyUndergroundLevel: 0,
     dailyVoidChallenge: true,
     dailyMarketExchange: true,
     dailyMysteryShop: false,
-    mysteryBuyBudget: 0,
-    mysteryRefreshBudget: 0,
+    mysteryRefreshLimit: 0,
     cartUpgradeMax: true,
     cartBuyEscort: true,
     cartPaidTargetRefresh: true,
@@ -184,12 +185,13 @@
         var replyNames = { take_fund_profit: 'take_carnival_reward_ret', buy_campaign_overtime: 'campaign_overtime_ret' };
         if (reply && typeof reply.name === 'string' && reply.name !== name + '_ret' && reply.name !== replyNames[name])
           throw new Error('回包命令不匹配：' + name + ' -> ' + reply.name);
-        var result = reply && reply.body !== undefined ? reply.body : (reply || C.moduleData(name + '_ret'));
+        var result = reply && reply.body !== undefined ? reply.body : reply;
         // Some replies decode to an empty body while the native player state
         // already stored the real payload (PlayerState.apply -> mails.apply /
         // SocialRules). Returning the empty body would hide that data, so fall
         // back to the module cache whenever the decoded body carries no field.
-        if (isEmptyBody(result)) {
+        // A previous mutation ACK or a stale price must never authorize a purchase.
+        if (/^(query_|check_)/.test(name) && !['query_daily','query_merchant','query_guild_boss_info','query_mining_info'].includes(name) && isEmptyBody(result)) {
           var cached = C.moduleData(name + '_ret');
           if (cached && !isEmptyBody(cached)) result = cached;
         }
@@ -302,10 +304,11 @@
     return result;
   };
   C.cancelActiveTask = function () { C.taskGeneration = (C.taskGeneration || 0) + 1; C.activeTask = null; C.taskActive = false; return true; };
-  C.guildBossDone = C.guildBossDone || []; C.encounterClearDays = C.encounterClearDays || [];
+  function plainMap(v) { return v && typeof v === 'object' && !Array.isArray(v) ? safe(v) : {}; }
+  C.guildBossDone = plainMap(C.guildBossDone); C.encounterClearDays = plainMap(C.encounterClearDays);
   C.ops.login_state = function () {
     var s = C.getSession(), p = C.getPlayer(), phase = s && s.state && s.state.phase || 'loading', servers = s && s.serverChoices || [];
-    return { ready: !!s, scene: phase === 'ready' ? 'world' : 'login', user_login: C.isInWorld(), phase: phase, authorizing: !!C.loginPending || ['authenticating', 'signing-in', 'connecting', 'entering', 'initializing'].includes(phase), has_openid: !!(s && s.auth && s.auth.openid), login_ready: !!(s && s.signIn), login_button_ready: !!s && !C.loginPending, server_count: servers.length, server_id: s && (s.serverId || s.lastServerId || servers[0] && servers[0].id) || 0, userId: p && p.ownId || '', serverId: s && s.serverId, servers: safe(servers), state: safe(s && s.state) };
+    return { ready: !!s, scene: phase === 'ready' ? 'world' : 'login', user_login: C.isInWorld(), phase: phase, authorizing: !!C.loginPending || !!(s && s.state && s.state.busy) || ['authenticating', 'signing-in', 'connecting', 'entering', 'initializing'].includes(phase), has_openid: !!(s && s.auth && s.auth.openid), login_ready: !!(s && s.signIn), login_button_ready: !!s && !C.loginPending, server_count: servers.length, server_id: s && (s.serverId || s.lastServerId || servers[0] && servers[0].id) || 0, userId: p && p.ownId || '', serverId: s && s.serverId, servers: safe(servers), state: safe(s && s.state) };
   };
   function loginAction(method, args) {
     var s = C.getSession(); if (!s || !s[method] || C.loginPending) return { ok: false, reason: '登录尚未就绪或正在处理' };
@@ -324,8 +327,8 @@
     }
     return { sel: C.cfg.mineResearch, mask: C.cfg.mineResearchMask, count: list.length, list: list };
   };
-  C.ops.set_guild_boss_done_days = function (p) { C.guildBossDone = safe(p.days || p.value || []); return true; };
-  C.ops.set_encounter_clear_days = function (p) { C.encounterClearDays = safe(p.days || p.value || []); return true; };
+  C.ops.set_guild_boss_done_days = function (p) { p = p || {}; C.guildBossDone = plainMap(p.days || p.value); return true; };
+  C.ops.set_encounter_clear_days = function (p) { p = p || {}; C.encounterClearDays = plainMap(p.days || p.value); return true; };
   C.ops.spend_reset_day = function () { C.spend.day = C.spend.session = 0; C.cfg.spendBase = 0; C.cfg.spendDay = spendDay(); C.spend.dayKey = identity() + ':' + spendDay(); return true; };
   C.ops.spend_reset_session = function (p) { p = p || {}; var base = Math.max(0, Number(p.value) || 0), old = Number(C.cfg.spendBase) || 0; C.spend.session = Math.max(0, C.spend.session - Math.max(0, base - old)); C.cfg.spendBase = base; C.cfg.spendDay = spendDay(); return true; };
   C.ops.audit_tail = function (p) { p = p || {}; var list = C.auditRows.filter(function (r) { return r.seq > (Number(p.since) || 0); }); return list.slice(-Math.max(1, Math.min(500, Number(p.limit || p.count) || 500))); };
@@ -394,7 +397,9 @@
     // `enabled` only means the assistant switch is on. It must not make a
     // manually opened reward sheet disappear while no mining/task automation
     // owns the game surface.
-    return !!((C.cfg.enabled && C.cfg.autoMine) || C.taskActive || C.pvpTaskActive
+    var miningAutomation = C.cfg.enabled && (C.cfg.autoMine || C.cfg.autoGolem || C.cfg.autoBoss || C.cfg.autoCaveBoss
+      || C.cfg.autoChest && [40, 41, 42, 43, 44, 45, 48].some(function (kind) { return C.cfg['autoChest' + kind] === true; }));
+    return !!(miningAutomation || C.taskActive || C.pvpTaskActive
       || (C.activeTask && C.activeTask.status === 'running')
       || (C.popupAutoCloseUntil || 0) > Date.now());
   };

@@ -742,45 +742,71 @@ namespace AandmAuto
             }
         }
 
+        // Share one maintenance window across profiles and both desktop editions.
+        // No directory enumeration on a warm start, even when multiple profiles launch together.
         private void Trim()
         {
             try
             {
-                if (!Directory.Exists(directory)) return;
-                DateTime staleTmpCutoff = DateTime.UtcNow.AddMinutes(-10);
-                var entries = new List<FileInfo>();
-                foreach (FileInfo file in new DirectoryInfo(directory).EnumerateFiles("*", SearchOption.AllDirectories))
+                Directory.CreateDirectory(directory);
+                var stamp = Path.Combine(directory, "last-trim-utc.binlog");
+                using (var lease = new FileStream(stamp, FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None))
                 {
-                    string ext = file.Extension;
-                    if (string.Equals(ext, ".tmp", StringComparison.OrdinalIgnoreCase))
+                    var now = DateTime.UtcNow;
+                    if (lease.Length == sizeof(long))
                     {
-                        if (file.LastWriteTimeUtc < staleTmpCutoff)
+                        var buffer = new byte[sizeof(long)];
+                        if (lease.Read(buffer, 0, buffer.Length) == buffer.Length)
                         {
-                            try { file.Delete(); }
-                            catch (IOException) { }
-                            catch (UnauthorizedAccessException) { }
+                            long last = BitConverter.ToInt64(buffer, 0);
+                            if (last > now.AddDays(-1).Ticks && last <= now.Ticks) return;
                         }
-                        continue;
                     }
-                    if (string.Equals(ext, ".bin", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(ext, ".ccache", StringComparison.OrdinalIgnoreCase))
-                    {
-                        entries.Add(file);
-                    }
-                }
-                long size = entries.Sum(file => file.Length);
-                if (size <= CacheLimit) return;
-                foreach (var file in entries.OrderBy(f => f.LastWriteTimeUtc))
-                {
-                    if (size <= CacheLimit) break;
-                    long bytes = file.Length;
-                    try { file.Delete(); size -= bytes; }
-                    catch (IOException) { }
-                    catch (UnauthorizedAccessException) { }
+                    TrimFiles();
+                    byte[] ticks = BitConverter.GetBytes(now.Ticks);
+                    lease.Position = 0;
+                    lease.Write(ticks, 0, ticks.Length);
+                    lease.SetLength(ticks.Length);
                 }
             }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
+        }
+
+        private void TrimFiles()
+        {
+            if (!Directory.Exists(directory)) return;
+            DateTime staleTmpCutoff = DateTime.UtcNow.AddMinutes(-10);
+            var entries = new List<FileInfo>();
+            foreach (FileInfo file in new DirectoryInfo(directory).EnumerateFiles("*", SearchOption.AllDirectories))
+            {
+                string ext = file.Extension;
+                if (string.Equals(ext, ".tmp", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (file.LastWriteTimeUtc < staleTmpCutoff)
+                    {
+                        try { file.Delete(); }
+                        catch (IOException) { }
+                        catch (UnauthorizedAccessException) { }
+                    }
+                    continue;
+                }
+                if (string.Equals(ext, ".bin", StringComparison.OrdinalIgnoreCase) ||
+                    string.Equals(ext, ".ccache", StringComparison.OrdinalIgnoreCase))
+                {
+                    entries.Add(file);
+                }
+            }
+            long size = entries.Sum(file => file.Length);
+            if (size <= CacheLimit) return;
+            foreach (var file in entries.OrderBy(f => f.LastWriteTimeUtc))
+            {
+                if (size <= CacheLimit) break;
+                long bytes = file.Length;
+                try { file.Delete(); size -= bytes; }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
         }
     }
 }

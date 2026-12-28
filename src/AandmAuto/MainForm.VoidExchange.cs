@@ -30,6 +30,7 @@ if (!await InitializeCreatorTaskAsync("start_void_exchange", null)) return;
 			catch (Exception ex)
 			{
 				if (generation != taskGeneration) return;
+				MarkScheduledStepForReview();
 				AddLog("虚空奖励兑换失败：" + ex.Message, RedColor);
 				StopVoidExchange();
 			}
@@ -63,6 +64,7 @@ if (!await InitializeCreatorTaskAsync("start_void_exchange", null)) return;
 				ReportTaskMessage(message, waiting);
 				if (GetBool(result, "done"))
 				{
+					if (GetBool(result, "error") || GetBool(result, "partial")) MarkScheduledStepForReview();
 					AddLog(message, GetBool(result, "error") ? RedColor : (GetBool(result, "partial") ? YellowColor : GreenColor));
 					NotifyTaskDone("虚空兑换", message);
 					StopVoidExchange();
@@ -83,6 +85,7 @@ if (!await InitializeCreatorTaskAsync("start_void_exchange", null)) return;
 			catch (Exception ex)
 			{
 				if (generation != taskGeneration) return;
+				MarkScheduledStepForReview();
 				AddLog("虚空奖励兑换失败：" + ex.Message, RedColor);
 				StopVoidExchange();
 			}

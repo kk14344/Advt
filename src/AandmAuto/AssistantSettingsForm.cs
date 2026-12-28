@@ -49,8 +49,7 @@ namespace AandmAuto
 		private string currentDailySub = "rewards";
 		private GameButton btnDailyAll;
 		private GameButton btnDailyNone;
-		private readonly Dictionary<int, GameButton> alchemyButtons = new Dictionary<int, GameButton>();
-		private SmoothLabel alchemyHint;
+		private readonly Dictionary<string, GameButton[]> wishButtons = new Dictionary<string, GameButton[]>();
 		private ComboBox cmbTroll;
 		private ComboBox cmbUnderground;
 
@@ -117,7 +116,7 @@ namespace AandmAuto
 		private ComboBox schedTask;
 		private CheckBox schedEnabled;
 		private CheckBox schedLaunch;
-		private CheckBox autoFollowupCheckin;
+		private CheckBox autoFollowupCheckin, autoFollowup;
 		private NumericUpDown schedInterval;
 		private NumericUpDown schedWait;
 		private NumericUpDown schedDuration;
@@ -385,7 +384,11 @@ namespace AandmAuto
 			numbers["horizontalStartDepth"] = Clamp(GetNum("horizontalStartDepth", 150), 1, 9999);
 			numbers["miningTntMinSaving"] = Clamp(GetNum("miningTntMinSaving", 2), 1, 90);
 			numbers["refineReserve"] = Clamp(GetNum("refineReserve", 1000), 0, 1000000);
-			numbers["dailyAlchemyTier"] = Clamp(GetNum("dailyAlchemyTier", 1), 1, 3);
+			foreach (var key in new[] { "dailyPrayerTier", "dailyAlchemyTier" })
+			{
+				int tier = GetNum(key, 1);
+				numbers[key] = tier == 2 || tier == 3 ? tier : 1;
+			}
 			numbers["dailyTrollLevel"] = Clamp(GetNum("dailyTrollLevel", 0), 0, 12);
 			numbers["dailyUndergroundLevel"] = Clamp(GetNum("dailyUndergroundLevel", 0), 0, 12);
 			numbers["workshopDepth"] = Clamp(GetNum("workshopDepth", 150), 0, 999);
@@ -601,7 +604,7 @@ namespace AandmAuto
 				OptionCheck(page, chests[i, 0], chests[i, 1], 12 + (i % 2) * 390, 132 + (i / 2) * 38, 370);
 			}
 
-			page.Controls.Add(SectionTitle("炼化库存保留", 8, 304));
+			page.Controls.Add(SectionTitle("智能炼化", 8, 304));
 			page.Controls.Add(new SmoothLabel
 			{
 				Text = "炼化每种材料保留量",
@@ -630,6 +633,11 @@ namespace AandmAuto
 				ForeColor = MutedText,
 				BackColor = Color.Transparent
 			});
+            page.Controls.Add(new SmoothLabel {
+                Text = "优先选择单位热量收益高、库存充足的材料，接近满进度时小批补齐。\n每种材料保留上方数量。开启续跑后，助手会按剩余进度估算冷却时间。",
+                Name = "RefineStrategy", Location = new Point(12, 378), Size = new Size(758, 64),
+                TextAlign = ContentAlignment.MiddleLeft, ForeColor = MutedText, BackColor = Color.Transparent
+            });
 		}
 
 		// ---------------- 3. 日常清单（含炼金、副本、矿车内嵌） ----------------
@@ -656,7 +664,7 @@ namespace AandmAuto
 				{ "growth", "养成与生产" },
 				{ "battle", "挑战与探索" },
 				{ "mine", "矿山与研究" },
-				{ "tiers", "炼金与副本" },
+				{ "tiers", "祈愿与副本" },
 				{ "shop", "神秘商店" }
 			};
 			for (int i = 0; i < groups.GetLength(0); i++)
@@ -690,8 +698,8 @@ namespace AandmAuto
 				{ "voidExchangeGoldSoul", "虚空兑换金色灵魂碎片" },
 				{ "voidExchangePurpleSoul", "虚空兑换紫色灵魂碎片" },
 				{ "dailyMarketExchange", "集市矿产兑换与Bonus" },
-				{ "dailyFreePrayer", "免费祈祷" },
-				{ "dailyFreeAlchemy", "每日炼金" },
+				{ "dailyFreePrayer", "经验祈愿" },
+				{ "dailyFreeAlchemy", "金币祈愿（炼金）" },
 				{ "dailyRewards", "任务奖励与活跃宝箱" },
 				{ "dailyMail", "一键领取全部邮件" },
 				{ "dailyActivityRewards", "活动奖励一键领取" }
@@ -704,7 +712,7 @@ namespace AandmAuto
 				{ "dailyRefine", "自动炼化及续跑" },
 				{ "dailyTask15", "佣兵升级" },
 				{ "dailyTask4", "佣兵强化" },
-				{ "dailyTask13", "符文强化" },
+				{ "dailyTask13", "符文自动强化" },
 				{ "dailyTask2", "工坊收取与生产" }
 			});
 
@@ -715,9 +723,9 @@ namespace AandmAuto
 				{ "dailyTask6", "免费排位赛" },
 				{ "dailyTask9", "巨魔巢穴（今日全项目）" },
 				{ "dailyTask10", "地下探险（今日全项目）" },
-				{ "dailyGuildBoss", "工会首领（买满+挑战）" },
+				{ "dailyGuildBoss", "公会首领（买满、挑战、领周奖）" },
 				{ "dailyEvents", "合战与远征（买满打完）" },
-				{ "dailyTask12", "首领试炼" },
+				{ "dailyTask12", "矿区首领（试炼未完成时打 1 次）" },
 				{ "dailyTask7", "矿车运送" },
 				{ "dailyTask14", "矿车拦截" }
 			});
@@ -782,33 +790,9 @@ namespace AandmAuto
 
 		private void BuildDailyTiersSubPage(Panel panel)
 		{
-			panel.Controls.Add(SectionTitle("每日炼金方式（单选）", 12, 8));
-			string[] tierNames = { "免费炼金", "中级血钻", "神圣血钻" };
-			for (int i = 0; i < 3; i++)
-			{
-				int tier = i + 1;
-				var btn = new GameButton
-				{
-					Text = tierNames[i],
-					Location = new Point(12 + i * 150, 38),
-					Size = new Size(132, 44),
-					Skin = GameButtonSkin.Stone,
-					Font = UiTheme.GameFont(9f, FontStyle.Bold)
-				};
-				btn.Click += delegate { SetAlchemyTier(tier); };
-				alchemyButtons[tier] = btn;
-				panel.Controls.Add(btn);
-			}
-			alchemyHint = new SmoothLabel
-			{
-				Location = new Point(14, 88),
-				Size = new Size(760, 24),
-				BackColor = Color.Transparent,
-				ForeColor = GoldText,
-				Font = UiTheme.GameFont(8.5f),
-				TextAlign = ContentAlignment.MiddleLeft
-			};
-			panel.Controls.Add(alchemyHint);
+			panel.Controls.Add(SectionTitle("每日祈愿 · 在「领取与社交」勾选启用，每项每天一次", 12, 4));
+			AddWishTier(panel, "dailyPrayerTier", "经验祈愿", 34);
+			AddWishTier(panel, "dailyAlchemyTier", "金币祈愿", 78);
 
 			panel.Controls.Add(SectionTitle("副本难度档位", 12, 124));
 			panel.Controls.Add(new SmoothLabel
@@ -841,8 +825,6 @@ namespace AandmAuto
 			OptionCheck(panel, "cartUpgradeMax", "免费刷新用完后一键升至最高级", 12, 274, 520);
 			OptionCheck(panel, "cartBuyEscort", "运送次数不足时买满可购次数", 12, 312, 520);
 			OptionCheck(panel, "cartPaidTargetRefresh", "无3/4级目标可付费刷新（200血钻/次，每轮最多3次）", 12, 350, 520);
-
-			SetAlchemyTier(numbers["dailyAlchemyTier"]);
 		}
 
 		private static ComboBox LevelCombo(int x, int y, int selected)
@@ -862,20 +844,37 @@ namespace AandmAuto
 			return combo;
 		}
 
-		private void SetAlchemyTier(int tier)
+		private void AddWishTier(Panel panel, string key, string title, int y)
 		{
-			tier = Clamp(tier, 1, 3);
-			numbers["dailyAlchemyTier"] = tier;
-			foreach (var pair in alchemyButtons)
+			panel.Controls.Add(new SmoothLabel {
+				Text = title, Location = new Point(12, y), Size = new Size(106, 38),
+				ForeColor = BodyText, BackColor = Color.Transparent, TextAlign = ContentAlignment.MiddleLeft
+			});
+			var buttons = wishButtons[key] = new GameButton[3];
+			string[] titles = { "免费 · +1 级", "30 血钻 · +1 级", "60 血钻 · +2 级" };
+			for (int i = 0; i < buttons.Length; i++)
 			{
-				pair.Value.Selected = pair.Key == tier;
-				pair.Value.Skin = pair.Key == tier ? GameButtonSkin.Gold : GameButtonSkin.Stone;
+				int tier = i + 1;
+				var button = new GameButton {
+					Text = titles[i], Location = new Point(120 + i * 184, y),
+					Size = new Size(168, 38), Font = UiTheme.GameFont(9f, FontStyle.Bold)
+				};
+				button.Click += delegate { SetWishTier(key, tier); };
+				buttons[i] = button;
+				panel.Controls.Add(button);
 			}
-			alchemyHint.Text = tier == 1
-				? "0 血钻 · 炼金等级 +1"
-				: tier == 2
-					? "30 血钻 · 炼金等级 +1"
-					: "60 血钻 · 炼金等级 +2";
+			SetWishTier(key, numbers[key]);
+		}
+
+		private void SetWishTier(string key, int tier)
+		{
+			numbers[key] = tier;
+			var buttons = wishButtons[key];
+			for (int i = 0; i < buttons.Length; i++)
+			{
+				buttons[i].Selected = i + 1 == tier;
+				buttons[i].Skin = i + 1 == tier ? GameButtonSkin.Gold : GameButtonSkin.Stone;
+			}
 		}
 
 		// ---------------- 3. 工坊与矿山（合并工坊/工会/符文 + 矿山研究） ----------------
@@ -903,7 +902,7 @@ namespace AandmAuto
 				subHost.Controls.Add(sp);
 			}
 			BuildWorkshopPage(workshopSubPages["workshop"]);
-			workshopSubPages["workshop"].Controls.Add(SectionTitle("符文强化材料", 8, 336));
+			workshopSubPages["workshop"].Controls.Add(SectionTitle("符文强化材料（每轮优先低等级，同级选经验最少的出战符文）", 8, 336));
 			OptionCheck(workshopSubPages["workshop"], "runeUseFlashGold", "强化材料加入未锁定的闲置闪金符文", 12, 372, 620);
 			BuildMineResearchPage(workshopSubPages["mine"]);
 			page.Controls.Add(subNav);
@@ -1031,7 +1030,7 @@ namespace AandmAuto
 		// ---------------- 5. 符文与宿命 ----------------
 		private void BuildGrowthPage(Panel page)
 		{
-			page.Controls.Add(SectionTitle("符文强化材料", 8, 8));
+			page.Controls.Add(SectionTitle("符文强化材料（每轮优先低等级，同级选经验最少的出战符文）", 8, 8));
 			OptionCheck(page, "runeUseFlashGold", "强化材料加入未锁定的闲置闪金符文", 12, 46, 620);
 		}
 
@@ -1335,16 +1334,23 @@ namespace AandmAuto
 				stepsList.Items[n] = s;
 			}));
 
+			autoFollowup = new GameCheckBox
+			{
+				Text = "续跑（矿山 / 矿车 / 炼化）",
+				Location = new Point(198, 484), Size = new Size(263, 30),
+				ForeColor = BodyText, BackColor = ContentBg,
+				Checked = schedule.MineFollowup || schedule.EscortFollowup || schedule.RefineFollowup
+			};
+			autoFollowup.CheckedChanged += delegate { if (!initializing) { autoFollowupTouched = true; ScheduleTouched = true; } };
+			page.Controls.Add(autoFollowup);
 			autoFollowupCheckin = new GameCheckBox
 			{
-				Text = "自动续跑与签到（矿山 / 矿车 / 炼化 / 00:00·12:00·18:00）",
-				Location = new Point(198, 484),
-				Size = new Size(600, 30),
-				ForeColor = BodyText,
-				BackColor = ContentBg,
-				Checked = schedule.MineFollowup || schedule.EscortFollowup || schedule.RefineFollowup || schedule.AutoCheckin
+				Text = "一键日常（北京时间 00:00 / 12:00 / 18:00）",
+				Location = new Point(461, 484), Size = new Size(339, 30),
+				ForeColor = BodyText, BackColor = ContentBg,
+				Checked = schedule.AutoCheckin
 			};
-			autoFollowupCheckin.CheckedChanged += delegate { if (!initializing) { autoFollowupTouched = true; ScheduleTouched = true; } };
+			autoFollowupCheckin.CheckedChanged += delegate { if (!initializing) ScheduleTouched = true; };
 			page.Controls.Add(autoFollowupCheckin);
 
 			page.Controls.Add(new SmoothLabel
@@ -1370,6 +1376,7 @@ namespace AandmAuto
 				ScheduleTouched = true;
 				autoFollowupTouched = true;
 				schedLaunch.Checked = false;
+				autoFollowup.Checked = false;
 				autoFollowupCheckin.Checked = false;
 				if (selectedPlan >= 0 && selectedPlan < schedule.Plans.Count) schedEnabled.Checked = false;
 				foreach (var p in schedule.Plans) p.Enabled = false;
@@ -1414,6 +1421,7 @@ namespace AandmAuto
 
 		private string FollowupText(string kind, string label)
 		{
+			if (!schedule.EnabledHarvest(kind)) return label + "已关";
 			var run = schedule.Harvest.Find(r => r.Task == kind);
 			return run == null ? label + "待安排" : label + " " + run.DueUtc.ToLocalTime().ToString("MM/dd HH:mm");
 		}
@@ -1586,13 +1594,13 @@ namespace AandmAuto
 		private void SyncScheduleSwitches()
 		{
 			schedule.LaunchWhenClosed = schedLaunch.Checked;
+			schedule.AutoCheckin = autoFollowupCheckin.Checked;
 			if (autoFollowupTouched)
 			{
-				bool autoAll = autoFollowupCheckin.Checked;
+				bool autoAll = autoFollowup.Checked;
 				schedule.MineFollowup = autoAll;
 				schedule.EscortFollowup = autoAll;
 				schedule.RefineFollowup = autoAll;
-				schedule.AutoCheckin = autoAll;
 			}
 		}
 

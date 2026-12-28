@@ -5,6 +5,26 @@
   var CORE_TICK_INTERVAL_MS = 20;
   var BATTLE_SKIP_INTERVAL_MS = 16;
   var timer = 0, skipTimer = 0, skipInterval = 0, disposed = false, lastError = '', tickPending = null;
+  var fastScheduled = false, fastChannel = null;
+  function runFastMiningTick() {
+    fastScheduled = false;
+    if (disposed || tickPending || !C.cfg.enabled) return;
+    if (typeof C.miningTickOnly === 'function') {
+      try { C.miningTickOnly(); } catch (e) { report(e); }
+    } else {
+      safeTick();
+    }
+  }
+  C.kickMiningTick = function () {
+    if (disposed || !C.cfg.enabled || fastScheduled) return;
+    fastScheduled = true;
+    if (!fastChannel && typeof MessageChannel === 'function') {
+      fastChannel = new MessageChannel();
+      fastChannel.port1.onmessage = runFastMiningTick;
+    }
+    if (fastChannel) fastChannel.port2.postMessage(null);
+    else setTimeout(runFastMiningTick, 0);
+  };
   function report(e) { var message = String(e && e.message || e); if (C.log && lastError !== message) C.log(message); lastError = message; }
   function activeFlag() { C.taskActive = !!C.pvpTaskActive || !!C.bridgeTaskDraining || !!(C.activeTask && C.activeTask.status === 'running'); }
   function safeTick() {
@@ -84,11 +104,17 @@
         value = Number(value); if (!Number.isFinite(value)) value = def;
         if (key === 'battleReplaySpeed' && [100, 125, 150, 200].indexOf(value) < 0) value = 100;
         if (key === 'horizontalStartDepth') value = Math.floor(Math.max(1, Math.min(9999, value)));
+        if (key === 'horizontalBandMinY' || key === 'horizontalBandMaxY') value = Math.floor(Math.max(0, Math.min(9999, value)));
+        if (key === 'workshopDepth') value = Math.floor(Math.max(1, Math.min(9999, value)));
+        if (key === 'workshopMinutes') value = Math.floor(Math.max(1, Math.min(1440, value)));
         if (key === 'mysticStoneThreshold') value = Math.floor(Math.max(2, Math.min(9999, value)));
         if (key === 'mysticStoneResetTier' && [1, 100, 200, 300, 350].indexOf(value) < 0) value = 1;
         if (key === 'miningTntMinSaving') value = Math.floor(Math.max(1, Math.min(90, value)));
-        if (['reserveTnt', 'refineReserve', 'guildBossCount', 'mysteryBuyBudget', 'mysteryRefreshBudget',
-          'spendBase', 'spendDay', 'dailyTrollLevel', 'dailyUndergroundLevel'].indexOf(key) >= 0)
+        if (key === 'maxDigTime') value = Math.max(1, Math.min(3600, value));
+        if (key === 'dailyAlchemyTier' || key === 'dailyPrayerTier') value = [1, 2, 3].includes(values[key]) ? value : 1;
+        if (key === 'dailyTrollLevel' || key === 'dailyUndergroundLevel') value = Math.floor(Math.max(0, Math.min(12, value)));
+        if (['reserveTnt', 'refineReserve', 'guildBossCount', 'mysteryRefreshLimit',
+          'spendBase', 'spendDay'].indexOf(key) >= 0)
           value = Math.floor(Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, value)));
       } else value = value === true;
       C.cfg[key] = value;
@@ -102,13 +128,13 @@
     var all = Array.isArray(C.logs) ? C.logs.slice() : [];
     var status = hook('statusInfo', {}), cfg = getConfig();
     if (typeof status === 'string') status = { status: status };
-    return Object.assign({ ready: ready, enabled: !!C.cfg.enabled,
+    return Object.assign({ ready: ready, enabled: !!C.cfg.enabled, account: ready && C.getPlayer() ? String(C.getPlayer().ownId || '') : '',
       status: ready ? '自动助手就绪' : '等待游戏加载', detail: lastError,
       stats: hook('statsSummary', { dig: 0, golem: 0, boss: 0, win: 0, lose: 0, chest: 0, mine: 0 }),
       mining: hook('miningSnapshot', {}), mine: hook('mineSummary', { plan: '', reason: '', slots: [] }),
       miningStats: hook('miningStats', {}), miningWait: C.miningWait || '', miningRoute: C.miningRoute || [],
-      dailyReview: hook('dailyReview', C.dailyReview || ''), guildBossDone: C.guildBossDone || [],
-      encounterClearDays: C.encounterClearDays || [], spendTotal: C.spend ? C.spend.session : C.spendTotal || 0, auditSeq: C.auditSeq || 0
+      dailyReview: hook('dailyReview', C.dailyReview || ''), guildBossDone: C.guildBossDone && !Array.isArray(C.guildBossDone) ? C.guildBossDone : {},
+      encounterClearDays: C.encounterClearDays && !Array.isArray(C.encounterClearDays) ? C.encounterClearDays : {}, spendTotal: C.spend ? C.spend.session : C.spendTotal || 0, auditSeq: C.auditSeq || 0
     }, status, { ready: ready, backend: 'creator-3.8.8', cfg: cfg, appCfg: cfg,
       logs: all.filter(function (r) { return r.seq > since; }), logSeq: C.logSeq || 0,
       logEpoch: logEpoch, allLogs: all });
@@ -156,7 +182,7 @@
       C.cfg.enabled = true; safeTick(); syncSkipTimer(); schedule(); return { ok: true, enabled: true, reason: '' };
     },
     stop: function () {
-      var hadAutomation = !!(C.cfg.enabled && C.cfg.autoMine || C.taskActive || C.pvpTaskActive || (C.activeTask && C.activeTask.status === 'running'));
+      var hadAutomation = overlayActive();
       C.cfg.enabled = false;
       if (hadAutomation && typeof C.extendPopupAutoClose === 'function') C.extendPopupAutoClose(4000);
       if (typeof C.dismissBlockingPopups === 'function') C.dismissBlockingPopups();
@@ -175,7 +201,7 @@
     },
     cancelTask: function () {
       var task = C.activeTask;
-      var hadAutomation = !!(C.cfg.enabled && C.cfg.autoMine || C.taskActive || C.pvpTaskActive || (task && task.status === 'running'));
+      var hadAutomation = overlayActive();
       if (C.cancelPvpTask) C.cancelPvpTask();
       var result = C.cancelActiveTask ? C.cancelActiveTask() : true;
       if (task && task.promise && typeof task.promise.then === 'function') {
@@ -196,6 +222,13 @@
   window.__MWA_MYSTERY_ACK = function (generation, token, operation, status, remaining) {
     return runCmd('mystery_budget_ack', { generation: generation, token: token, operation: operation, status: status, remaining: remaining });
   };
-  C.disposeBridge = function () { disposed = true; clearTimeout(timer); clearInterval(skipTimer); };
+  C.disposeBridge = function () {
+    disposed = true; fastScheduled = false;
+    clearTimeout(timer); clearInterval(skipTimer);
+    if (fastChannel) {
+      try { fastChannel.port1.onmessage = null; fastChannel.port1.close(); fastChannel.port2.close(); } catch (_) {}
+      fastChannel = null;
+    }
+  };
   syncSkipTimer(); schedule();
 })();

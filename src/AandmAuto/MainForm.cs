@@ -217,6 +217,8 @@ namespace AandmAuto
 
 		private bool autoLoginBusy;
 
+        private int startupLoginPage = -1;
+
 		private int autoLoginStage;
 
 		private int autoLoginFailures;
@@ -440,7 +442,7 @@ namespace AandmAuto
 			};
 			lblStatusSchedule = new SmoothLabel
 			{
-				Text = "自动续跑与签到：等待读取",
+				Text = "定时日常：等待读取",
 				Dock = DockStyle.Fill,
 				AutoEllipsis = true,
 				ForeColor = MutedColor,
@@ -657,7 +659,7 @@ namespace AandmAuto
 					CancelHarvest();
 					await StopCurrentTasksAsync();
 					ApplyScheduleChanges(dialog.Schedule, null, true);
-					AddLog("已关闭全部定时计划、自动续跑与签到，并清理 Windows 系统定时任务。", YellowColor);
+					AddLog("已关闭全部定时计划、自动续跑与定时日常，并清理 Windows 系统定时任务。", YellowColor);
 				}
 				else
 				{
@@ -695,7 +697,8 @@ namespace AandmAuto
 					}
 				}
 
-				if (dialog.OpenDevTools) BtnDevTools_Click(this, EventArgs.Empty);
+				if (dialog.ShopModeRequested != null) await StartDailyAsync(false, shopMode: dialog.ShopModeRequested);
+                if (dialog.OpenDevTools) BtnDevTools_Click(this, EventArgs.Empty);
 			}
 		}
 
@@ -945,8 +948,8 @@ namespace AandmAuto
 				if (switches)
 				{
 					nextScheduleProbeUtc = DateTime.MinValue;
-					bool autoOn = updated.MineFollowup || updated.EscortFollowup || updated.RefineFollowup || updated.AutoCheckin;
-					AddLog(autoOn ? "已开启自动续跑与签到（矿山 / 矿车 / 炼化 / 00:00·12:00·18:00）" : "已关闭自动续跑与签到", BlueColor);
+					bool autoOn = updated.MineFollowup || updated.EscortFollowup || updated.RefineFollowup;
+					AddLog("续跑" + (autoOn ? "已开启" : "已关闭") + "，定时日常" + (updated.AutoCheckin ? "已开启（北京时间 00:00 / 12:00 / 18:00）" : "已关闭"), BlueColor);
 				}
 				if (runPlanId != null)
 				{
@@ -1031,7 +1034,11 @@ namespace AandmAuto
 		private async void OnShown(object sender, EventArgs e)
 		{
 			AddLog("程序已启动，正在初始化内置 Edge 浏览器…", BlueColor);
+            bool loginSmoke = Environment.GetEnvironmentVariable("AANDM_SMOKE") == "1" &&
+                Environment.GetEnvironmentVariable("AANDM_LOGIN_SMOKE") == "1";
+            if (loginSmoke) { autoLoginEnabled = true; accountUsername = "fixture-account"; accountPassword = "fixture-password"; }
 			await InitializeWebViewAsync();
+            if (loginSmoke) { await RunLoginSmokeAsync(); return; }
             if (Environment.GetEnvironmentVariable("AANDM_SMOKE") == "1" && Environment.GetEnvironmentVariable("AANDM_CREATOR_BRIDGE_SMOKE") == "1")
             { await RunCreatorBridgeSmokeAsync(); return; }
 			if (Environment.GetEnvironmentVariable("AANDM_SMOKE") == "1" && Environment.GetEnvironmentVariable("AANDM_IDLE_SMOKE") == "1")
@@ -1283,7 +1290,9 @@ namespace AandmAuto
 #if TEST_PVP_EDITION
 			return;
 #else
-			if (previewMode || Program.ScheduledLaunch || Program.QuietResourceTest || IsDisposed) return;
+			// Normal launches use the versioned WebView cache. Full discovery is an explicit maintenance action.
+			if (Environment.GetEnvironmentVariable("AANDM_FORCE_PRELOAD") != "1" ||
+				previewMode || Program.ScheduledLaunch || Program.QuietResourceTest || IsDisposed) return;
 			if (Environment.GetEnvironmentVariable("AANDM_SMOKE") == "1" ||
 				Environment.GetEnvironmentVariable("AANDM_MULTI_SMOKE") == "1" ||
 				Environment.GetEnvironmentVariable("AANDM_PUBLIC_SMOKE") == "1" ||
@@ -1448,7 +1457,7 @@ namespace AandmAuto
 				btnArena.Enabled = true;
 				if (btnVoid != null) btnVoid.Enabled = true;
 				if (btnMine != null) btnMine.Enabled = true;
-				autoLoginEarliestAt = DateTime.Now.AddSeconds(1);
+				autoLoginEarliestAt = DateTime.Now.AddMilliseconds(350);
 				autoLoginReadyCount = 0;
 				core.Navigate((Environment.GetEnvironmentVariable("AANDM_SMOKE") == "1" || Environment.GetEnvironmentVariable("AANDM_MULTI_SMOKE")=="1") ? "about:blank" : GameUrl);
 				pollTimer.Start();
@@ -1490,6 +1499,7 @@ namespace AandmAuto
 			gameSnapshotReady = false;
 			UpdateGamePollInterval();
 			pageGeneration++;
+            autoLoginReadyCount = autoLoginStableCount = 0;
 			lastAuditSeq = 0;
 			lastRunning = false;
 			if (!startRequested)
@@ -1517,8 +1527,6 @@ namespace AandmAuto
 			else
 			{
 				AddLog("游戏页面加载完成，正在注入自动助手…", BlueColor);
-				autoLoginEarliestAt = DateTime.Now.AddSeconds(1);
-				autoLoginReadyCount = 0;
 				await InjectAsync();
 				await ApplyStageWallpaperAsync();
 				await PollOnce();
@@ -1639,6 +1647,7 @@ namespace AandmAuto
 				if (generation == pageGeneration && !IsDisposed)
 				{
 					injectedPage = generation;
+                    ProbeStartupLoginAsync(generation);
 					AddLog("自动助手脚本注入成功。", BlueColor);
 					if (extremePerformanceMode) KeepPageRunning();
 				}
@@ -1661,7 +1670,7 @@ namespace AandmAuto
                 // 最小化时每轮复核页面可见，防止浏览器把渲染/计时挂起。
                 KeepPageRunningIfMinimized();
                 await PollOnce();
-                await TryAutoLoginAsync();
+                if (startupLoginPage != pageGeneration) await TryAutoLoginAsync();
             } finally { pollCycleBusy = false; UpdateGamePollInterval(); }
         }
 
@@ -2001,7 +2010,8 @@ namespace AandmAuto
 		}
 
         private bool escortFollowupRunning,mineFollowupRunning,dailyRetryRunning;
-        protected override bool ShowWithoutActivation {get{return Program.QuietResourceTest||(Program.ScheduledLaunch&&WindowState==FormWindowState.Minimized);}}
+        private string shopModeRunning;
+        protected override bool ShowWithoutActivation {get{return Program.QuietResourceTest||Program.QuietFixtureLaunch||((Program.ScheduledLaunch||Program.SilentLaunch)&&WindowState==FormWindowState.Minimized);}}
 		private async void BtnDaily_Click(object sender, EventArgs e)
 		{
 			if (IsTaskRunning(AssistantTaskKind.Daily))
@@ -2022,29 +2032,25 @@ namespace AandmAuto
             await StartDailyAsync(false);
         }
 
-        private async Task StartDailyAsync(bool escortFollowup,string replay=null,bool scheduledCheckin=false,bool refineFollowup=false)
+        private int emptyDailyReplies;
+        private async Task StartDailyAsync(bool escortFollowup,string replay=null,bool scheduledCheckin=false,bool refineFollowup=false,string shopMode=null)
         {
             if (!CanStartCreatorTask()) return;
             ClearWorkshopBlock();
+            emptyDailyReplies=0;
             checkinDaily=scheduledCheckin;
             refineDaily=refineFollowup;
             escortFollowupRunning=escortFollowup;
-            dailyRetryRunning=replay!=null;
+            shopModeRunning=shopMode;
+            dailyRetryRunning=replay!=null || shopMode!=null || refineFollowup;
             dailyTaskTimer.Start();
             int generation=BeginTask(AssistantTaskKind.Daily);
-			if(!escortFollowup&&!refineFollowup)AddLog("开始一键日常：自动执行可完成任务并领取奖励；副本买满打完，工会首领许可证买满并挑战1次；领取邮件、金币召唤4次；合战与宿命远征当日开启时买满次数并推进（血钻按实际余额执行，预算不限）", BlueColor);
+			if(shopMode!=null) AddLog(shopMode=="preview"?"查看神秘商店货架，不购买、不刷新。":"本次仅运行神秘商店，购买勾选的商品，按单次限价刷新。",BlueColor);
+            else if(!escortFollowup&&!refineFollowup)AddLog("开始一键日常，按已勾选项目和各自的消费设置执行。", BlueColor);
             try
             {
                 if(lastRunning || startRequested) await StopAutomationAsync();
                 if(generation!=taskGeneration) return;
-                if(replay!=null){
-                    var retry = json.Deserialize<Dictionary<string,object>>(replay);
-                    string accepted=await InvokeCreatorRawAsync("start_daily_unfinished", retry);
-                    if(generation!=taskGeneration)return;
-                    taskInitializing=false;
-                    if(accepted!="true"){AddLog("请进入当日结果对应的账号后补办。",YellowColor);StopDaily();return;}
-                }else if (!await InitializeCreatorTaskAsync(escortFollowup ? "start_escort_followup" : "start_daily",
-                    new { automatic = true, checkinOnly = scheduledCheckin, refineOnly = refineFollowup })) return;
                 if (!escortFollowup && !refineFollowup)
                 {
                     taskInitializing = true;
@@ -2052,8 +2058,19 @@ namespace AandmAuto
                     if (generation != taskGeneration) return;
                     await SyncEncounterClearDaysAsync();
                     if (generation != taskGeneration) return;
-                    taskInitializing = false;
                 }
+                bool unattended = scheduledCheckin || scheduleActive || refineFollowup;
+                if(shopMode!=null){
+                    if(!await InitializeCreatorTaskAsync("start_daily", new { shopMode=shopMode, scope=new[]{"mystery_shop_enabled"} })) return;
+                }else if(replay!=null){
+                    var retry = json.Deserialize<Dictionary<string,object>>(replay);
+                    string accepted=await InvokeCreatorRawAsync("start_daily_unfinished", retry);
+                    if(generation!=taskGeneration)return;
+                    taskInitializing=false;
+                    if(accepted!="true"){AddLog("请进入当日结果对应的账号后补办。",YellowColor);StopDaily();return;}
+                }else if (!await InitializeCreatorTaskAsync(escortFollowup ? "start_escort_followup" : "start_daily",
+                    new { automatic = true, checkinOnly = false, scheduledCheckin = scheduledCheckin,
+                        refineOnly = refineFollowup, unattended = unattended, manualTarget = false })) return;
                 if (generation != taskGeneration) return;
 				await TryDailyStepAsync();
 			}
@@ -2061,7 +2078,7 @@ namespace AandmAuto
 			{
                 if(generation!=taskGeneration) return;
 				AddLog((escortFollowup?"矿车续跑失败：":"一键日常失败：") + ex.Message, RedColor);
-				if(!escortFollowup)CancelScheduledQueue(); StopDaily();
+				MarkScheduledStepForReview(); StopDaily();
 			}
 		}
 
@@ -2095,18 +2112,15 @@ namespace AandmAuto
                 }
 				string resultJson = await InvokeCreatorRawAsync(escortFollowupRunning ? "escort_followup_step" : "daily_step", null);
 				if (generation != taskGeneration) return;
-                if (string.IsNullOrEmpty(resultJson) || resultJson == "null")
-				{
-					taskNextAt = DateTime.Now.AddSeconds(2.0);
-					return;
-				}
-				Dictionary<string, object> result = json.Deserialize<Dictionary<string, object>>(resultJson);
-				if (result == null)
-				{
-					taskNextAt = DateTime.Now.AddSeconds(2.0);
-					return;
-				}
-				string message = GetString(result, "message");
+                var result = string.IsNullOrEmpty(resultJson) ? null : json.Deserialize<Dictionary<string, object>>(resultJson);
+                if (result == null)
+                {
+                    if (++emptyDailyReplies >= 30) throw new TimeoutException("连续一分钟没有收到日常进度，已停止本轮，请核对结果。");
+                    taskNextAt = DateTime.Now.AddSeconds(2);
+                    return;
+                }
+                emptyDailyReplies = 0;
+                string message = GetString(result, "message");
                 string phase = GetString(result, "phase");
                 if (phase == "mine") dailyMinePhase = true;
                 if (phase == "encounter")
@@ -2128,16 +2142,17 @@ namespace AandmAuto
                 // Creator's RecycleRules owns completion; no synthetic canvas taps are required.
                 if(GetBool(result,"refineTap") && GetString(result,"refineInput") != "creator")
                     throw new NotSupportedException("当前 Creator 后端未提供此炼化输入方式，请重新加载游戏后重试");
-                await HandleRuneChoiceAsync(result,generation);
                 if(generation!=taskGeneration)return;
 				if (GetBool(result, "done"))
 				{
+					if (GetBool(result, "error") || GetBool(result, "partial")) MarkScheduledStepForReview();
                     object report;
                     if(result.TryGetValue("dailyReport",out report))RecordDailyReview(report,dailyRetryRunning);
                     if(escortFollowupRunning)RecordTaskReview("矿车续跑",message);
                     else if(result.TryGetValue("cartReview",out report))RecordTaskReview("矿车运送",Convert.ToString(report));
 					AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") ? YellowColor : GreenColor));
-					if(!escortFollowupRunning&&!GetBool(result,"refineProbeOnly"))NotifyTaskDone("一键日常", message);
+					if(shopModeRunning!=null) RecordTaskReview("神秘商店",message);
+                    else if(!escortFollowupRunning&&!GetBool(result,"refineProbeOnly"))NotifyTaskDone("一键日常", message);
 					StopDaily();
 					return;
 				}
@@ -2155,6 +2170,7 @@ namespace AandmAuto
 			catch (Exception ex)
 			{
                 if (generation != taskGeneration) return;
+				MarkScheduledStepForReview();
 				AddLog((escortFollowupRunning?"矿车续跑失败：":"一键日常失败：") + ex.Message, RedColor);
 				StopDaily();
 			}
@@ -2171,7 +2187,7 @@ namespace AandmAuto
             if(escortFollowupRunning){harvestTaskFinished=true;nextScheduleProbeUtc=DateTime.MinValue;}
             escortFollowupRunning=false;
             dailyRetryRunning=false;
-            if(runePrompt!=null)runePrompt.Close();
+            shopModeRunning=null;
             dailyMinePhase=false;
             dailyEncounterPhase=false;
             dailyEncounterRole=null;
@@ -2208,8 +2224,9 @@ if (!await InitializeCreatorTaskAsync("start_mine_collect", new { followup = fol
 			catch (Exception ex)
 			{
                 if(generation!=taskGeneration) return;
+				MarkScheduledStepForReview();
 				AddLog("一键矿山采集失败：" + ex.Message, RedColor);
-				if(!followup)CancelScheduledQueue(); StopMine();
+				StopMine();
 			}
 		}
 
@@ -2241,6 +2258,7 @@ if (!await InitializeCreatorTaskAsync("start_mine_collect", new { followup = fol
                 RecordHarvestUpdates(result);
 				if (GetBool(result, "done"))
 				{
+					if (GetBool(result, "error") || GetBool(result, "partial")) MarkScheduledStepForReview();
 					AddLog(message, GetBool(result, "error") ? RedColor : (GetBool(result, "partial") ? YellowColor : GreenColor));
 					if(!mineFollowupRunning)NotifyTaskDone("矿山采集", message);
 					StopMine();
@@ -2260,6 +2278,7 @@ if (!await InitializeCreatorTaskAsync("start_mine_collect", new { followup = fol
 			catch (Exception ex)
 			{
 				if (generation != taskGeneration) return;
+				MarkScheduledStepForReview();
 				AddLog("一键矿山采集失败：" + ex.Message, RedColor);
 				StopMine();
 			}
@@ -2300,7 +2319,7 @@ if (!await InitializeCreatorTaskAsync("start_arena", new { count = arenaTarget }
 			{
                 if(generation!=taskGeneration) return;
 				AddLog("竞技场启动失败：" + ex.Message, RedColor);
-				CancelScheduledQueue(); StopArena();
+				MarkScheduledStepForReview(); StopArena();
 			}
 		}
 
@@ -2334,6 +2353,7 @@ if (!await InitializeCreatorTaskAsync("start_arena", new { count = arenaTarget }
                     ReportTaskMessage(message,GetBool(result,"wait"));
 					if (GetBool(result, "done"))
 					{
+						if (GetBool(result, "error") || GetBool(result, "partial")) MarkScheduledStepForReview();
 						NotifyTaskDone("竞技场", message);
 AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") ? YellowColor : GreenColor));
 						StopArena();
@@ -2348,6 +2368,7 @@ AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") 
 				catch (Exception ex)
 				{
                     if (generation != taskGeneration) return;
+					MarkScheduledStepForReview();
 					AddLog("竞技场运行失败：" + ex.Message, RedColor);
 					StopArena();
 				}
@@ -2385,7 +2406,7 @@ if (!await InitializeCreatorTaskAsync("start_void", null)) return;
 			{
                 if(generation!=taskGeneration) return;
 				AddLog("虚空裂隙启动失败：" + ex.Message, RedColor);
-				CancelScheduledQueue(); StopVoid();
+				MarkScheduledStepForReview(); StopVoid();
 			}
 		}
 
@@ -2419,6 +2440,7 @@ if (!await InitializeCreatorTaskAsync("start_void", null)) return;
                     ReportTaskMessage(message,GetBool(result,"wait"));
 					if (GetBool(result, "done"))
 					{
+						if (GetBool(result, "error") || GetBool(result, "partial")) MarkScheduledStepForReview();
 						NotifyTaskDone("虚空", message);
 AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") ? YellowColor : GreenColor));
 						StopVoid();
@@ -2433,6 +2455,7 @@ AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") 
 				catch (Exception ex)
 				{
                     if (generation != taskGeneration) return;
+					MarkScheduledStepForReview();
 					AddLog("虚空裂隙运行失败：" + ex.Message, RedColor);
 					StopVoid();
 				}
@@ -3017,6 +3040,33 @@ AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") 
 			AddLog(message, RedColor);
 		}
 
+        // Only sample login state faster on initial page load. Routine snapshots, disconnect
+        // checks and task timers stay at their normal (including low-load) cadence.
+        private async void ProbeStartupLoginAsync(int generation)
+        {
+            if (!autoLoginEnabled || autoLoginWasInWorld || autoLoginReconnecting || autoLoginDone ||
+                string.IsNullOrEmpty(accountUsername) || string.IsNullOrEmpty(accountPassword)) return;
+            startupLoginPage = generation;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            try
+            {
+                while (!IsDisposed && !Disposing && coreReady && generation == pageGeneration &&
+                       autoLoginEnabled && !autoLoginDone && !autoLoginReconnecting &&
+                       autoLoginRetryAt == DateTime.MinValue && clock.ElapsedMilliseconds < 15000)
+                {
+                    await TryAutoLoginAsync();
+                    if (generation != pageGeneration || IsDisposed || Disposing) return;
+                    if (autoLoginDone)
+                    {
+                        if (autoLoginWasInWorld && !gameSnapshotReady) await PollOnce();
+                        return;
+                    }
+                    await Task.Delay(clock.ElapsedMilliseconds < 6000 ? 200 : 450);
+                }
+            }
+            finally { if (startupLoginPage == generation) startupLoginPage = -1; }
+        }
+
 		private async Task TryAutoLoginAsync()
 		{
 			if (!autoLoginEnabled || autoLoginBusy || !coreReady || string.IsNullOrEmpty(accountUsername) || string.IsNullOrEmpty(accountPassword))
@@ -3037,14 +3087,16 @@ AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") 
 				autoLoginEarliestAt = DateTime.Now;
 				AddLog("重新尝试自动登录…", YellowColor);
 			}
-			if ((DateTime.Now - autoLoginAttemptAt).TotalMilliseconds < 900.0 || (autoLoginStage == 2 && (DateTime.Now - autoLoginUserLoginAt).TotalSeconds < 20.0) || (autoLoginStage == 0 && DateTime.Now < autoLoginEarliestAt))
+			if (autoLoginStage == 0 && DateTime.Now < autoLoginEarliestAt)
 			{
 				return;
 			}
 			autoLoginBusy = true;
 			try
 			{
+                int generation = pageGeneration;
                 string stateJson = await InvokeCreatorRawAsync("login_state", null);
+                if (generation != pageGeneration || !coreReady || IsDisposed || !autoLoginEnabled) return;
 				if (string.IsNullOrEmpty(stateJson) || stateJson == "null")
 				{
 					return;
@@ -3120,6 +3172,23 @@ AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") 
 					return;
 				}
 				autoLoginDisconnectCount = 0;
+                // The cooldown protects commands only. A connected world can be observed
+                // immediately, even while a second enter command is still forbidden.
+                if (autoLoginStage == 2 && (DateTime.Now - autoLoginUserLoginAt).TotalSeconds < 20.0) return;
+                string phase = GetString(state, "phase");
+                bool selecting = hasOpenid && serverId > 0 && !autoLoginForceSignIn;
+                bool signInPhase = phase == "signed-out" || phase == "login" || phase == "idle" || phase == "error" ||
+                    (autoLoginForceSignIn && (phase == "select-server" || phase == "disconnected"));
+                bool selectPhase = phase == "select-server" && GetInt(state, "server_count") > 0;
+                // Some legacy bridges supply only scene/ready. On Creator wait for
+                // the actual server list, and leave maintenance and creation screens alone.
+                if (authorizing || (phase.Length > 0 && !(selecting ? selectPhase : signInPhase)))
+                {
+                    autoLoginReadyCount = 0;
+                    return;
+                }
+                if ((DateTime.Now - autoLoginAttemptAt).TotalMilliseconds < 900.0 &&
+                    !(autoLoginStage == 1 && selecting)) return;
 				if (autoLoginStage == 0 && !hasOpenid && !autoLoginReconnecting)
 				{
 					if (loginReady && loginButtonReady)
@@ -3135,17 +3204,14 @@ AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") 
 						return;
 					}
 				}
-				if (authorizing)
-				{
-					autoLoginAttemptAt = DateTime.Now;
-				}
-				else if (hasOpenid && serverId > 0 && !autoLoginForceSignIn)
+				if (selecting)
 				{
 					if (autoLoginStage != 2)
 					{
-						await InvokeCreatorRawAsync("enter_server", new { serverId = serverId });
-                        autoLoginStage = 2;
+						autoLoginStage = 2;
                         autoLoginUserLoginAt = autoLoginAttemptAt = DateTime.Now;
+                        await InvokeCreatorRawAsync("enter_server", new { serverId = serverId });
+                        if (generation != pageGeneration || IsDisposed) return;
 						AddLog("账号验证成功，正在进入游戏…", BlueColor);
 					}
 					else if ((DateTime.Now - autoLoginUserLoginAt).TotalSeconds > 120.0)
@@ -3161,10 +3227,11 @@ AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") 
 						ScheduleAutoLoginRetry("自动登录未成功，30 秒后重试。");
 						return;
 					}
-					await InvokeCreatorRawAsync("sign_in", new { username = accountUsername, password = accountPassword });
 					autoLoginStage = 1;
 					autoLoginForceSignIn = false;
 					autoLoginAttemptAt = DateTime.Now;
+                    await InvokeCreatorRawAsync("sign_in", new { username = accountUsername, password = accountPassword });
+                    if (generation != pageGeneration || IsDisposed) return;
 					AddLog("正在自动登录账号 " + MaskedAccount() + "…", BlueColor);
 				}
 			}
@@ -3644,8 +3711,7 @@ AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") 
 			numberOptions["miningTntMinSaving"] = 2;
 			numberOptions["mysticStoneThreshold"] = 150;
 			numberOptions["mysticStoneResetTier"] = 1;
-			numberOptions["mysteryBuyBudget"] = 0;
-			numberOptions["mysteryRefreshBudget"] = 0;
+			numberOptions["mysteryRefreshLimit"] = 0;
 			numberOptions["workshopDepth"] = 150;
 			numberOptions["workshopMinutes"] = 120;
 			numberOptions["guildBossCount"] = 3;
@@ -3656,6 +3722,7 @@ AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") 
 			numberOptions["spendDay"] = 0;
 			numberOptions["mineResearch"] = 0;
             numberOptions["mineResearchMask"] = -1;
+            numberOptions["dailyPrayerTier"] = 1;
             numberOptions["dailyAlchemyTier"] = 1;
             numberOptions["dailyTrollLevel"] = 0;
             numberOptions["dailyUndergroundLevel"] = 0;
@@ -3700,11 +3767,12 @@ AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") 
 						options[key] = (bool)value;
 					}
 				}
-				foreach (string key in new[] { BattleReplaySpeedOption, "horizontalStartDepth", "miningTntMinSaving", "mysteryBuyBudget", "mysteryRefreshBudget", "mysticStoneThreshold", "mysticStoneResetTier", "workshopDepth", "workshopMinutes", "guildBossCount", "refineReserve", "spendBase", "spendDay", "mineResearch", "mineResearchMask", "dailyAlchemyTier", "dailyTrollLevel", "dailyUndergroundLevel", "uiLayout", "uiTheme", "pvpUiStyle", "customBgOpacity", "customBgMode", "customBgFit", "customBgCropX", "customBgCropY", "customBgCropW", "customBgCropH", "glassBlur", "glassPreset", "wallpaperQuality", "wallpaperFps", "wallpaperPauseHidden", "auditRetentionDays" })
+				foreach (string key in new[] { BattleReplaySpeedOption, "horizontalStartDepth", "miningTntMinSaving", "mysteryRefreshLimit", "mysticStoneThreshold", "mysticStoneResetTier", "workshopDepth", "workshopMinutes", "guildBossCount", "refineReserve", "spendBase", "spendDay", "mineResearch", "mineResearchMask", "dailyPrayerTier", "dailyAlchemyTier", "dailyTrollLevel", "dailyUndergroundLevel", "uiLayout", "uiTheme", "pvpUiStyle", "customBgOpacity", "customBgMode", "customBgFit", "customBgCropX", "customBgCropY", "customBgCropW", "customBgCropH", "glassBlur", "glassPreset", "wallpaperQuality", "wallpaperFps", "wallpaperPauseHidden", "auditRetentionDays" })
 				{
 					object value;
 					if (dictionary.TryGetValue(key, out value) && value != null)
 					{
+						if ((key == "dailyPrayerTier" || key == "dailyAlchemyTier") && !(value is int)) continue;
 						try { numberOptions[key] = Convert.ToInt32(value); }
 						catch { }
 					}
@@ -3729,6 +3797,8 @@ AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") 
 				}
 				ClampNumberOptions();
 				LoadMysteryShopOptions(dictionary);
+                // Old capped automation must never silently become uncapped.
+                if (!dictionary.ContainsKey("mysteryRefreshLimit")) options["dailyMysteryShop"] = false;
 			}
 			catch
 			{
@@ -3741,8 +3811,7 @@ AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") 
                 numberOptions[BattleReplaySpeedOption] = 100;
             numberOptions["horizontalStartDepth"] = Math.Max(1,Math.Min(9999,GetNumberOption("horizontalStartDepth",150)));
 			numberOptions["miningTntMinSaving"] = Math.Max(1, Math.Min(90, GetNumberOption("miningTntMinSaving", 2)));
-			numberOptions["mysteryBuyBudget"] = Math.Max(0, Math.Min(1000000000, GetNumberOption("mysteryBuyBudget", 0)));
-			numberOptions["mysteryRefreshBudget"] = Math.Max(0, Math.Min(1000000000, GetNumberOption("mysteryRefreshBudget", 0)));
+			numberOptions["mysteryRefreshLimit"] = Math.Max(0, Math.Min(1000000000, GetNumberOption("mysteryRefreshLimit", 0)));
 			ClampMysticStoneOptions();
 			numberOptions["workshopDepth"] = Math.Max(0, Math.Min(999, GetNumberOption("workshopDepth", 150)));
 			int minutes = GetNumberOption("workshopMinutes", 120);
@@ -3757,7 +3826,11 @@ AddLog(message, GetBool(result,"error") ? RedColor : (GetBool(result,"partial") 
 			numberOptions["spendDay"] = Math.Max(0, GetNumberOption("spendDay", 0));
 			numberOptions["mineResearch"] = Math.Max(0, Math.Min(99, GetNumberOption("mineResearch", 0)));
             numberOptions["mineResearchMask"] = Math.Max(-1,Math.Min(4095,GetNumberOption("mineResearchMask",-1)));
-            numberOptions["dailyAlchemyTier"] = Math.Max(1, Math.Min(3, GetNumberOption("dailyAlchemyTier", 1)));
+            foreach (var key in new[] { "dailyPrayerTier", "dailyAlchemyTier" })
+            {
+                int tier = GetNumberOption(key, 1);
+                numberOptions[key] = tier == 2 || tier == 3 ? tier : 1;
+            }
             numberOptions["dailyTrollLevel"] = Math.Max(0, Math.Min(12, GetNumberOption("dailyTrollLevel", 0)));
             numberOptions["dailyUndergroundLevel"] = Math.Max(0, Math.Min(12, GetNumberOption("dailyUndergroundLevel", 0)));
             numberOptions["uiLayout"] = Math.Max(0, Math.Min(3, GetNumberOption("uiLayout", 0)));

@@ -1040,18 +1040,19 @@ namespace AandmAuto
 			if (lblSumMining == null) return;
 			lblSumMining.Text = "矿洞：第 " + GetNumberOption("horizontalStartDepth", 150) + " 层横挖 · 炼化保留 " + GetNumberOption("refineReserve", 1000);
 
-			int tier = GetNumberOption("dailyAlchemyTier", 1);
-			string alch = tier == 2 ? "30血钻炼金" : (tier == 3 ? "60血钻炼金" : "免费炼金");
+			string[] costs = { "关", "免费", "30钻", "60钻" };
+			string wishes = "经验" + costs[options["dailyFreePrayer"] ? GetNumberOption("dailyPrayerTier", 1) : 0]
+				+ " / 金币" + costs[options["dailyFreeAlchemy"] ? GetNumberOption("dailyAlchemyTier", 1) : 0];
 			int trollLv = GetNumberOption("dailyTrollLevel", 0);
 			int ugLv = GetNumberOption("dailyUndergroundLevel", 0);
 			string dung = (trollLv == 0 && ugLv == 0) ? "副本自动最高" : ("巨魔" + (trollLv == 0 ? "最高" : "Lv" + trollLv) + "/探险" + (ugLv == 0 ? "最高" : "Lv" + ugLv));
-			lblSumDaily.Text = "日常：" + alch + " · " + dung;
+			lblSumDaily.Text = "祈愿：" + wishes + " · " + dung;
 
 			lblSumWorkshop.Text = "工坊：" + GetNumberOption("workshopDepth", 150) + "层 / " + GetNumberOption("workshopMinutes", 120) + "分 · 首领" + GetNumberOption("guildBossCount", 3) + "次";
 
 			int mask = MineResearchMask(), count = 0;
 			for (int i = 0; i < 12; i++) if ((mask & (1 << i)) != 0) count++;
-			bool autoAll = scheduleBook != null && (scheduleBook.MineFollowup || scheduleBook.EscortFollowup || scheduleBook.RefineFollowup || scheduleBook.AutoCheckin);
+			bool autoAll = scheduleBook != null && scheduleBook.AutoCheckin;
 			lblSumSchedule.Text = "研究：" + (count == 12 ? "全部12项" : count + "/12项") + " · " + UiTheme.ThemeName(UiTheme.CurrentTheme) + " · " + UiLayoutName(activeUiLayout);
 			if (lblStatusSchedule != null)
 			{
@@ -1065,7 +1066,7 @@ namespace AandmAuto
 					}
 					if (earliest != null) nextHarvest = earliest.Label + " " + earliest.DueUtc.ToLocalTime().ToString("HH:mm");
 				}
-				lblStatusSchedule.Text = "自动续跑与签到：" + (autoAll ? "已开启" : "已关闭") + " · " + nextHarvest;
+				lblStatusSchedule.Text = "定时日常：" + (autoAll ? "已开启" : "已关闭") + " · " + nextHarvest;
 			}
 			UpdateLayoutDynamicViews(null);
 		}

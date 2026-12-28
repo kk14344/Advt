@@ -31,10 +31,10 @@ namespace AandmAuto
         internal static MysteryBudgetDecision Apply(string root, string account, int day,
             string key, string operation, string kind, int amount, int cap)
         {
-            if (!Regex.IsMatch(account ?? "", @"\A[0-9]{1,30}\z") || day <= 0
+            if (!Regex.IsMatch(account ?? "", @"\A[0-9]{1,30}(?:_[0-9]{1,10})?\z") || day <= 0
                 || !Regex.IsMatch(key ?? "", @"\A[a-z0-9-]{4,100}:[0-9]{1,10}\z")
-                || (kind != "buy" && kind != "refresh") || amount <= 0 || cap < 0
-                || (operation != "reserve" && operation != "refund"))
+                || (kind != "buy" && kind != "refresh") || (operation == "balance" ? amount != 0 : amount <= 0) || cap < 0
+                || (operation != "reserve" && operation != "refund" && operation != "balance"))
             {
                 return new MysteryBudgetDecision("invalid", -1);
             }
@@ -53,13 +53,12 @@ namespace AandmAuto
                         ? serializer.Deserialize<Dictionary<string, MysteryBudgetEntry>>(File.ReadAllText(path, Encoding.UTF8))
                         : new Dictionary<string, MysteryBudgetEntry>();
                     if (entries == null) return new MysteryBudgetDecision("unavailable", -1);
-                    long spent = 0;
-                    foreach (var entry in entries.Values)
-                    {
-                        if (entry == null || entry.Amount <= 0) return new MysteryBudgetDecision("unavailable", -1);
-                        if (entry.Kind == kind && !entry.Refunded) spent += entry.Amount;
-                    }
-                    int remaining = (int)Math.Max(0L, cap - spent);
+                    // Persist transaction identities for ACK/refund deduplication only.
+                    // Previous purchases and refreshes never reduce the next price limit.
+                    int remaining = kind == "refresh" ? cap : 0;
+                    if (operation == "balance") return new MysteryBudgetDecision("ok", remaining);
+                    if (operation == "reserve" && kind == "refresh" && amount > cap)
+                        return new MysteryBudgetDecision("cap", remaining);
                     MysteryBudgetEntry existing;
                     if (entries.TryGetValue(key, out existing))
                     {
@@ -70,13 +69,12 @@ namespace AandmAuto
                         if (existing.Refunded) return new MysteryBudgetDecision("ok", remaining);
                         existing.Refunded = true;
                         Save(directory, path, serializer.Serialize(entries));
-                        return new MysteryBudgetDecision("ok", (int)Math.Max(0L, cap - spent + amount));
+                        return new MysteryBudgetDecision("ok", remaining);
                     }
                     if (operation == "refund") return new MysteryBudgetDecision("invalid", -1);
-                    if (amount > remaining) return new MysteryBudgetDecision("cap", remaining);
                     entries.Add(key, new MysteryBudgetEntry { Kind = kind, Amount = amount });
                     Save(directory, path, serializer.Serialize(entries));
-                    return new MysteryBudgetDecision("ok", remaining - amount);
+                    return new MysteryBudgetDecision("ok", remaining);
                 }
                 finally
                 {

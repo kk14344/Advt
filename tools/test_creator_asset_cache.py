@@ -190,6 +190,7 @@ def run_profile(data_dir, port, profile):
         env.pop(name, None)
     startup = subprocess.STARTUPINFO()
     startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    startup.wShowWindow = 7  # SW_SHOWMINNOACTIVE
     subprocess.run([str(EXE), '--profile', profile], env=env, startupinfo=startup, check=True, timeout=45)
     profile_root = data_dir if profile == 'main' else data_dir / 'Profiles' / profile
     report = json.loads((profile_root / 'asset-cache-fixture.json').read_text('utf-8-sig'))
@@ -222,12 +223,20 @@ def main():
                 assert CDN_HITS[CDN_RELEASE_1] == 1 and CDN_HITS[CDN_BUNDLE_JS_1] == 1, CDN_HITS
                 ccache_files = list((data_dir / 'fixture-cache').rglob('*.ccache'))
                 assert len(ccache_files) == 4, ccache_files
+                marker, = (data_dir / 'fixture-cache').rglob('last-trim-utc.binlog')
+                stamp = marker.read_bytes()
+                assert len(stamp) == 8
+                stale = marker.parent / 'trim-probe.tmp'
+                stale.write_bytes(b'probe')
+                os.utime(stale, (1, 1))
 
                 # 2) Warm different profile on RELEASE 2 (CDN prefix bumped -05 -> -06):
                 #    ALL 4 hashed files MUST hit local cache with ZERO additional network requests!
                 STATE['release'] = 2
                 warm = run_profile(data_dir, origin_port, '20261209000000000000000000000001')
                 assert warm['cache']['hits'] == 4, (warm, ORIGIN_HITS, CDN_HITS)
+                assert stale.exists() and marker.read_bytes() == stamp, 'warm launch scanned cache'
+                marker.write_bytes(bytes(8))  # Expire maintenance lease for the next launch.
                 assert ORIGIN_HITS[SETTINGS_PATH] == 1 and ORIGIN_HITS[ENGINE_PATH] == 1, ORIGIN_HITS
                 assert CDN_HITS[CDN_RELEASE_1] == 1 and CDN_HITS[CDN_RELEASE_2] == 0, CDN_HITS
                 assert CDN_HITS[CDN_BUNDLE_JS_1] == 1 and CDN_HITS[CDN_BUNDLE_JS_2] == 0, CDN_HITS
@@ -248,6 +257,7 @@ def main():
                 repaired = run_profile(data_dir, origin_port, '20261209000000000000000000000002')
                 assert repaired['cache']['hits'] == 3 and repaired['cache']['saved'] == 1, repaired
                 assert target_file.read_bytes() == orig_bytes, 'Corrupted .ccache entry was not repaired identically'
+                assert not stale.exists() and marker.read_bytes() != bytes(8), 'maintenance did not resume'
 
                 # 4) Negative security checks: unhashed, no-store, Authorization, and CDN-without-ACAO NEVER cached
                 assert ORIGIN_HITS[UNHASHED_PATH] == 3, ORIGIN_HITS

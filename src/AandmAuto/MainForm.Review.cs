@@ -32,7 +32,6 @@ namespace AandmAuto
         }
 
         private TaskReview review;
-        private Form runePrompt;
         private string waitOperation="";
         private DateTime waitStartedUtc;
         private Label mineRouteLabel;
@@ -94,8 +93,13 @@ namespace AandmAuto
             var old=data.Daily;
             if(merge&&old!=null&&old.rows!=null&&old.day==incoming.day&&old.account==incoming.account){
                 foreach(var row in incoming.rows){
+                    // Older reports used the same key for both reward passes.
                     int index=old.rows.FindIndex(x=>x.key==row.key);
-                    if(index<0)old.rows.Add(row);else old.rows[index]=row;
+                    if(index<0)old.rows.Add(row);
+                    else {
+                        old.rows.RemoveAll(x=>x.key==row.key);
+                        old.rows.Insert(index,row);
+                    }
                 }
             }else data.Daily=incoming;
             SaveReview();
@@ -113,7 +117,8 @@ namespace AandmAuto
                     ForeColor=glass?LiquidGlassEngine.GlassInk(true):TextColor,Font=UiTheme.GameFont(8.5f)};
                 list.Columns.Add("事项",155);list.Columns.Add("结果",106);list.Columns.Add("详情",glass?530:508);
                 foreach(var row in prior==null||prior.rows==null?new List<ReviewRow>():prior.rows){
-                    var item=new ListViewItem(new[]{row.name,row.status,row.detail}){ToolTipText=row.detail};
+                    string label=row.key=="prayer"?"经验祈愿":row.key=="alchemy"?"金币祈愿":row.key=="guild_boss"?"公会首领":row.key=="12"?"矿区首领":row.key=="mystery_shop_enabled"?"神秘商店":row.key=="refine_enabled"?"智能炼化":row.name;
+                    var item=new ListViewItem(new[]{label,row.status,row.detail}){ToolTipText=row.detail};
                     list.Items.Add(item);
                 }
                 if(list.Items.Count==0)list.Items.Add(new ListViewItem("等待首次日常结果"));
@@ -159,7 +164,8 @@ namespace AandmAuto
                 }
                 if(dialog.ShowDialog(this)!=DialogResult.Retry||AnyTaskRunning())return;
             }
-            var scope=prior.rows.Where(x=>x.retry).Select(x=>x.key).Distinct().ToArray();
+            var scope=prior.rows.Where(x=>x.retry && !prior.rows.Any(y=>y.key==x.key && y.status=="未确认" && !y.retry)).Select(x=>x.key).Distinct().ToArray();
+            if(scope.Length==0){AddLog("上次操作未确认，核对后再执行。",YellowColor);return;}
 var command=json.Serialize(new { account = prior.account, day = prior.day, scope = scope });
             await StartDailyAsync(false,command);
         }
@@ -181,60 +187,6 @@ var command=json.Serialize(new { account = prior.account, day = prior.day, scope
 
         private static GameButton ReviewButton(string title,DialogResult result,GameButtonSkin skin){
             return new GameButton{Text=title,Size=new Size(145,39),Skin=skin,DialogResult=result};
-        }
-
-        private async Task HandleRuneChoiceAsync(Dictionary<string,object> result,int generation)
-        {
-            var rows=GetArray(result,"runeTargets");
-            if(rows==null||rows.Length==0||runePrompt!=null||WindowState==FormWindowState.Minimized||!Visible||Form.ActiveForm!=this)return;
-            string chosen=null;
-            bool glass=UiTheme.CurrentTheme==UiTheme.ThemeLiquidGlass;
-            using(var dialog=ReviewDialog("选择本轮要强化的符文",520,340)){
-                var list=new ListBox{Dock=DockStyle.Fill,IntegralHeight=false,
-                    BackColor=glass?LiquidGlassEngine.GlassInputFill():Color.FromArgb(70,58,35),
-                    ForeColor=glass?LiquidGlassEngine.GlassInk(true):TextColor,Font=UiTheme.GameFont(10f)};
-                var ids=new List<string>();
-                foreach(var raw in rows){
-                    var row=raw as Dictionary<string,object>;
-                    if(row==null)continue;
-                    ids.Add(GetString(row,"id"));
-                    list.Items.Add("槽位 "+GetInt(row,"slot")+"  ·  "+GetString(row,"name")+"  ·  Lv."+GetInt(row,"level")+"/"+GetInt(row,"max"));
-                }
-                if(ids.Count==0)return;
-                var footer=ReviewFooter();
-                var cancel=ReviewButton("跳过本轮强化",DialogResult.Cancel,GameButtonSkin.Stone);
-                var confirm=ReviewButton("确认强化",DialogResult.OK,GameButtonSkin.Green);
-                confirm.Enabled=false;
-                list.SelectedIndexChanged+=delegate{confirm.Enabled=list.SelectedIndex>=0;};
-                footer.Controls.Add(cancel);footer.Controls.Add(confirm);
-                if(glass)
-                {
-                    var root=new SettingsRootPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,Padding=new Padding(14,12,14,10),Margin=Padding.Empty};
-                    root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100f));
-                    root.RowStyles.Add(new RowStyle(SizeType.Percent,100f));
-                    root.RowStyles.Add(new RowStyle(SizeType.Absolute,50f));
-                    var card=new CardPanel{Dock=DockStyle.Fill,Padding=new Padding(8),CornerRadius=10};
-                    card.Controls.Add(list);
-                    footer.Dock=DockStyle.Fill;footer.BackColor=Color.Transparent;
-                    root.Controls.Add(card,0,0);root.Controls.Add(footer,0,1);
-                    dialog.Padding=Padding.Empty;
-                    dialog.Controls.Add(root);
-                    GlassControlStyler.ApplyToForm(dialog);
-                }
-                else
-                {
-                    dialog.Controls.Add(list);dialog.Controls.Add(footer);
-                }
-                dialog.CancelButton=cancel;
-                runePrompt=dialog;
-                try{
-                    DialogResult action=dialog.ShowDialog(this);
-                    chosen=action==DialogResult.OK&&list.SelectedIndex>=0?ids[list.SelectedIndex]:"";
-                }finally{runePrompt=null;}
-            }
-            if(generation!=taskGeneration)return;
-var reply=await InvokeCreatorRawAsync("choose_rune_target", new { id = chosen });
-            if(reply!="true")AddLog("强化目标已变化，正在重新检查出战页。",YellowColor);
         }
 
         private string TaskWaitText(string message,bool waiting,Dictionary<string,object> result)
@@ -275,8 +227,7 @@ var reply=await InvokeCreatorRawAsync("choose_rune_target", new { id = chosen })
         {
             if(trayIcon==null)return;
             var parts=new List<string>();
-            if((IsTaskRunning(AssistantTaskKind.Growth)||IsTaskRunning(AssistantTaskKind.Daily))&&lastTaskMessage=="等待选择强化目标")parts.Add("符文等待选择");
-            else if(lastRunning)parts.Add("正在挖矿");
+            if(lastRunning)parts.Add("正在挖矿");
             else if(AnyTaskRunning())parts.Add("任务进行中");
             foreach(var run in scheduleBook.Harvest.OrderBy(r=>r.DueUtc)){
                 if(!scheduleBook.EnabledHarvest(run.Task))continue;

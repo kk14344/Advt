@@ -101,11 +101,14 @@ namespace AandmAuto
             var tomorrow=MysteryBudgetLedger.Apply(root,"4701",ledgerDay+1,"shop-b:4","reserve","buy",90,100);
             var refund=MysteryBudgetLedger.Apply(root,"4701",ledgerDay,"shop-a:1","refund","buy",60,100);
             var replay=MysteryBudgetLedger.Apply(root,"4701",ledgerDay,"shop-a:1","reserve","buy",60,100);
-            if(aReserved.Status!="ok"||aReserved.Remaining!=40||same.Remaining!=40
-                ||over.Status!="cap"||refresh.Remaining!=59||other.Remaining!=10||tomorrow.Remaining!=10
-                ||refund.Remaining!=100||replay.Status!="invalid")
-                throw new Exception("Mystery shop ledger did not preserve account, category, day or token boundaries");
-            checks.Add("mystery shop reservations persist, deduplicate and isolate accounts, days and categories");
+            var more=MysteryBudgetLedger.Apply(root,"4701",ledgerDay,"shop-c:2","reserve","refresh",100,100);
+            var rejected=MysteryBudgetLedger.Apply(root,"4701",ledgerDay,"shop-c:3","reserve","refresh",101,100);
+            var uncapped=MysteryBudgetLedger.Apply(root,"4701",ledgerDay,"shop-c:4","reserve","buy",5000,0);
+            if(aReserved.Status!="ok"||same.Status!="ok"||over.Status!="ok"||refresh.Status!="ok"
+                ||other.Status!="ok"||tomorrow.Status!="ok"||refund.Status!="ok"||replay.Status!="invalid"
+                ||more.Status!="ok"||rejected.Status!="cap"||uncapped.Status!="ok")
+                throw new Exception("Mystery shop per-refresh price or transaction identity mismatch");
+            checks.Add("uncapped purchases, independent refresh prices and transaction replay checks");
 
             File.WriteAllText(Path.Combine(directory,"profile-test-results.json"),new JavaScriptSerializer().Serialize(new {result="passed",checks=checks,realAccountUsed=false,registeredWindowsTask=false}));
         }

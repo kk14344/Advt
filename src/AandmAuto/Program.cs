@@ -36,7 +36,11 @@ namespace AandmAuto
             Environment.GetEnvironmentVariable("AANDM_LOW_RESOURCE_TEST") == "1" &&
             Array.IndexOf(Environment.GetCommandLineArgs(),"--no-schtasks") >= 0 &&
             Array.IndexOf(Environment.GetCommandLineArgs(),"--data-root") >= 0;
+        internal static readonly bool QuietFixtureLaunch =
+            Environment.GetEnvironmentVariable("AANDM_SMOKE") == "1" &&
+            !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("AANDM_BOOTSTRAP_FIXTURE_PORT"));
         internal static bool ScheduledLaunch;
+        internal static bool SilentLaunch;
         internal static bool CheckinLaunch;
         internal static bool HarvestLaunch;
         internal static bool NoWindowsTaskRegistration;
@@ -66,6 +70,7 @@ namespace AandmAuto
             CheckinLaunch=Array.IndexOf(commandArgs,"--checkin-run")>=0;
             HarvestLaunch=Array.IndexOf(commandArgs,"--harvest-run")>=0;
 			ScheduledLaunch=CheckinLaunch||HarvestLaunch||Array.IndexOf(commandArgs,"--scheduled-run")>=0;
+            SilentLaunch=Array.IndexOf(commandArgs,"--silent")>=0||Array.IndexOf(commandArgs,"--background")>=0||Environment.GetEnvironmentVariable("AANDM_SILENT_START")=="1";
             NoWindowsTaskRegistration=Array.IndexOf(commandArgs,"--no-schtasks")>=0||Array.IndexOf(commandArgs,"--preview")>=0||Array.IndexOf(commandArgs,"--ui-check")>=0;
 			try
 			{
@@ -152,13 +157,14 @@ namespace AandmAuto
 			try
 			{
 				var form=new MainForm();
-				if (QuietResourceTest)
+				if (QuietResourceTest || QuietFixtureLaunch)
 				{
+					form.WindowState = FormWindowState.Normal;
 					form.StartPosition = FormStartPosition.Manual;
 					form.Location = new System.Drawing.Point(-30000,-30000);
 					form.ShowInTaskbar = false;
 				}
-				if(ScheduledLaunch)form.WindowState=FormWindowState.Minimized;
+				else if(ScheduledLaunch || SilentLaunch)form.WindowState=FormWindowState.Minimized;
 				Application.Run(form);
 			}
 			finally

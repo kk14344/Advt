@@ -57,7 +57,7 @@ namespace AandmAuto
 		{
 			growthMode = mode;
 			int generation = BeginTask(AssistantTaskKind.Growth);
-			string description = mode == "rune" ? (continuousRune ? "开始符文连抽，余量单抽后强化已装备符文" : "执行定时符文单轮抽取与强化")
+			string description = mode == "rune" ? (continuousRune ? "符文连抽，每轮自动强化当前出战页等级最低、同级经验最少的符文" : "单轮抽取后自动强化最低等级、同级经验最少的出战符文")
 				: (mode == "destiny" ? "开始宿命武器强化：选择升星期望结晶最低的武器" : mode=="orepacks" ? "开始一键使用全部低级、中级、高级矿石包，自动关闭获得窗口" : "开始自动挑战矿区首领");
             if(mode=="push")description="开始主线自动推关：三档难度，当前阵容持续重试，金币按游戏规则消耗";
 			AddLog(description, BlueColor);
@@ -66,12 +66,13 @@ namespace AandmAuto
 				if (lastRunning || startRequested) await StopAutomationAsync();
 				if (generation != taskGeneration) return;
                 string operation = mode == "miningBoss" ? "mining_boss" : mode;
-                if (!await InitializeCreatorTaskAsync("start_" + operation, new { continuous = continuousRune, manualTarget = true })) return;
+                if (!await InitializeCreatorTaskAsync("start_" + operation, new { continuous = continuousRune, manualTarget = false, unattended = scheduleActive })) return;
 				await TryGrowthStepAsync();
 			}
 			catch (Exception ex)
 			{
 				if (generation != taskGeneration) return;
+				MarkScheduledStepForReview();
 				AddLog("养成任务失败：" + ex.Message, RedColor);
 				StopGrowth();
 			}
@@ -104,13 +105,14 @@ namespace AandmAuto
 				string message = GetString(result, "message");
 				bool waiting = GetBool(result, "wait");
 				ReportTaskMessage(TaskWaitText(message,waiting,result), waiting);
-                await HandleRuneChoiceAsync(result,generation);
                 if(generation!=taskGeneration)return;
 				if (GetBool(result, "done"))
 				{
+					if (GetBool(result, "error") || GetBool(result, "partial")) MarkScheduledStepForReview();
+                    if(growthMode=="miningBoss")RecordTaskReview("矿区首领",message);
                     if(growthMode=="rune")RecordTaskReview("符文抽取与强化",message);
 					AddLog(message, GetBool(result, "error") ? RedColor : (GetBool(result, "partial") ? YellowColor : GreenColor));
-					NotifyTaskDone(growthMode == "rune" ? "符文" : (growthMode == "destiny" ? "宿命武器" : growthMode=="orepacks" ? "矿石包" : "矿区首领"), message);
+					NotifyTaskDone(growthMode == "rune" ? "符文" : (growthMode == "destiny" ? "宿命武器" : growthMode=="orepacks" ? "矿石包" : growthMode=="push" ? "自动推关" : "矿区首领"), message);
 					StopGrowth();
 					return;
 				}
@@ -129,6 +131,7 @@ namespace AandmAuto
 			catch (Exception ex)
 			{
 				if (generation != taskGeneration) return;
+				MarkScheduledStepForReview();
 				AddLog("养成任务失败：" + ex.Message, RedColor);
 				StopGrowth();
 			}
@@ -140,7 +143,6 @@ namespace AandmAuto
 
 		private void StopGrowth()
 		{
-			if (runePrompt != null) runePrompt.Close();
 			EndTask(AssistantTaskKind.Growth);
 		}
 

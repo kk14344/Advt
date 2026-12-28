@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-12-18T09:59:51Z",
+  "updatedAt": "2026-12-28T11:03:50Z",
   "channels": {
     "official": {
       "version": "1.1.2",
@@ -27,16 +27,16 @@
       "releaseUrl": "https://github.com/kk14344/Advt/releases/tag/testpvp-v1.1.4"
     },
     "lowload": {
-      "version": "1.1.6",
-      "tag": "lowload-v1.1.6",
+      "version": "1.1.10",
+      "tag": "lowload-v1.1.10",
       "fileName": "冒险与挖矿自动助手-低负载版.exe",
       "assetName": "AandmAuto-LowLoad.exe",
-      "sha256": "87896f543126180480e4014e3ccd3ee5db8766de4bfedd562bb7cbd4bc114745",
-      "size": 5897728,
-      "publishedAt": "2026-12-18T09:59:51Z",
-      "notes": "正式服低负载版 v1.1.6\n\n- 修复自动炼化未自动进行小游戏的问题，避免重复结算。\n- 修复矿车护送次数用尽后反复重试的问题，仅在矿车出发后安排下一次续跑。\n- 修复等待可见魔像导致挖矿停滞的问题，开启自动挖矿时可继续探索可达区域。\n- 修复宝箱开关偶尔不生效的问题，减少挖矿切换目标时的重复等待。",
-      "downloadUrl": "https://github.com/kk14344/Advt/releases/download/lowload-v1.1.6/AandmAuto-LowLoad.exe",
-      "releaseUrl": "https://github.com/kk14344/Advt/releases/tag/lowload-v1.1.6"
+      "sha256": "dba8a68994ca9db681b87fe1db0ec6a572259d92627660b2a2071b7d7929ab18",
+      "size": 5960704,
+      "publishedAt": "2026-12-28T11:03:50Z",
+      "notes": "正式服低负载版 v1.1.10\n\n- 符文连抽每轮收取后自动强化当前出战页等级最低的符文，同级优先经验最少的。无需手选。日常第 13 项只强化已有材料，不额外抽取。要保留的闲置符文请先锁定。\n- 神秘商店支持查看货架和设置单次刷新限价。限价 0 仍可购买当前货架商品，商品购买不设总预算，可能花完血钻。旧配置升级后请重新确认自动采购开关、商品和限价。\n- 炼化按库存保留量和预计收益选料，核对投料、进度和结算结果。\n- 定时日常支持北京时间 00:00、12:00、18:00 执行。经验祈愿、金币祈愿可分别选择免费或付费档位。\n- 改进公会首领每周宝箱补领、矿区首领连续挑战和后台运行，优化启动缓存与最小化截图。",
+      "downloadUrl": "https://github.com/kk14344/Advt/releases/download/lowload-v1.1.10/AandmAuto-LowLoad.exe",
+      "releaseUrl": "https://github.com/kk14344/Advt/releases/tag/lowload-v1.1.10"
     }
   },
   "mirrors": [
